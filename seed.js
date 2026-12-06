@@ -21,12 +21,12 @@ window.GIFT_SEED = {
   ],
   items: [
     { id: "jl-1", ownerId: "m-jeanluc", ownerName: "Jean-Luc", name: "Short-sleeve undershirts", notes: "Size Medium", link: "", photo: null, private: false },
-    { id: "jl-2", ownerId: "m-jeanluc", ownerName: "Jean-Luc", name: "Lululemon Business Casual classic-cut pants", notes: "Size 30 x 32L", link: "", photo: "photos/jl-2.jpg", private: false },
+    { id: "jl-2", ownerId: "m-jeanluc", ownerName: "Jean-Luc", name: "Lululemon Business Casual classic-cut pants", notes: "Size 30 x 32L", link: "https://shop.lululemon.com/p/mens-trousers/ABC-Classic-Fit-Pant-Regular-Warpstreme?color=47118&sz=30x32", photo: "photos/jl-2.jpg", private: false },
     { id: "jl-3", ownerId: "m-jeanluc", ownerName: "Jean-Luc", name: "G2000 shirts", notes: "", link: "", photo: "photos/jl-3.jpg", private: false },
 
     { id: "w-1", ownerId: "m-william", ownerName: "William", name: "Socks", notes: "", link: "", photo: null, private: false },
     { id: "w-2", ownerId: "m-william", ownerName: "William", name: "Tea Set", notes: "", link: "", photo: null, private: false },
-    { id: "w-3", ownerId: "m-william", ownerName: "William", name: "Charger portable", notes: "", link: "", photo: "photos/w-3.jpg", private: false },
+    { id: "w-3", ownerId: "m-william", ownerName: "William", name: "Charger portable", notes: "", link: "", photo: null, private: false },
     { id: "w-4", ownerId: "m-william", ownerName: "William", name: "Casque audio (headphones)", notes: "", link: "", photo: null, private: false },
     { id: "w-5", ownerId: "m-william", ownerName: "William", name: "Raquette de tennis", notes: "", link: "", photo: null, private: false },
     { id: "w-6", ownerId: "m-william", ownerName: "William", name: "Matcha", notes: "", link: "", photo: null, private: false },
@@ -34,7 +34,7 @@ window.GIFT_SEED = {
     { id: "w-8", ownerId: "m-william", ownerName: "William", name: "Sushi", notes: "", link: "", photo: null, private: false },
     { id: "w-9", ownerId: "m-william", ownerName: "William", name: "Masque yeux", notes: "", link: "", photo: null, private: false },
     { id: "w-10", ownerId: "m-william", ownerName: "William", name: "Couverture", notes: "", link: "", photo: null, private: false },
-    { id: "w-11", ownerId: "m-william", ownerName: "William", name: "ESP32", notes: "", link: "", photo: "photos/w-11.jpg", private: false },
+    { id: "w-11", ownerId: "m-william", ownerName: "William", name: "ESP32", notes: "", link: "", photo: null, private: false },
     { id: "w-12", ownerId: "m-william", ownerName: "William", name: "Filament de l’imprimante 3D blanc avec spool", notes: "", link: "https://ca.store.bambulab.com/products/pla-basic-filament?id=43886297678064", photo: "photos/w-12.jpg", private: false },
     { id: "w-13", ownerId: "m-william", ownerName: "William", name: "Filament de l’imprimante 3D translucide bleu avec spool", notes: "", link: "https://ca.store.bambulab.com/products/petg-translucent?id=44862523146480", photo: "photos/w-13.jpg", private: false },
     { id: "w-14", ownerId: "m-william", ownerName: "William", name: "7 Wonders", notes: "Board game", link: "https://store.401games.ca/products/7-wonders-new-edition", photo: "photos/w-14.jpg", private: false },
