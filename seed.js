@@ -1,14 +1,28 @@
-/* Seed foundation — Cheung family gift exchange (updated with photos) */
+/* Seed foundation — name-based family gift exchange */
 window.GIFT_SEED = {
   roomTitle: "Cheung Family Christmas",
   members: [
-    { id: "m-jeanluc", name: "Jean-Luc Cheung", phone: "+1-seed-jeanluc", code: null, placeholder: true },
-    { id: "m-william", name: "William", phone: "+1-seed-william", code: null, placeholder: true }
+    { id: "m-francky", name: "Francky", loginToken: "MfM1FCRoKz6fozxdC9sbPqWq", code: null, isAdmin: true },
+    { id: "m-jeanluc", name: "Jean-Luc", loginToken: "OB2ZI5I7VOTQtI4H--gsl41Q", code: null },
+    { id: "m-william", name: "William", loginToken: "ZFGrjiRqRAHzXAFPf_k38X_R", code: null },
+    { id: "m-panda", name: "Panda", loginToken: "mhEh9zRq2ywG8dU6XhmUZXiz", code: null },
+    { id: "m-evans", name: "Evans", loginToken: "XHmTdcubqRQP_m6M2y7ceUYo", code: null },
+    { id: "m-nicole", name: "Nicole", loginToken: "Pkliysfl6M1kQP_S_3kuF-Zn", code: null },
+    { id: "m-angeline", name: "Angeline", loginToken: "7WtrrAb8MR_d6ItbQBR8daul", code: null },
+    { id: "m-vincent", name: "Vincent", loginToken: "FOFloKDFSADLz8D_A_gjGpeK", code: null },
+    {
+      id: "m-parents",
+      name: "Parents",
+      loginToken: "Gtj2wxeYdRhIj4tWCp4fvxd5",
+      code: null,
+      isJoint: true,
+      jointOwnerIds: ["m-angeline", "m-vincent"]
+    }
   ],
   items: [
-    { id: "jl-1", ownerId: "m-jeanluc", ownerName: "Jean-Luc Cheung", name: "Short-sleeve undershirts", notes: "Size Medium", link: "", photo: null, private: false },
-    { id: "jl-2", ownerId: "m-jeanluc", ownerName: "Jean-Luc Cheung", name: "Lululemon Business Casual classic-cut pants", notes: "Size 30 x 32L", link: "", photo: "photos/jl-2.jpg", private: false },
-    { id: "jl-3", ownerId: "m-jeanluc", ownerName: "Jean-Luc Cheung", name: "G2000 shirts", notes: "", link: "", photo: "photos/jl-3.jpg", private: false },
+    { id: "jl-1", ownerId: "m-jeanluc", ownerName: "Jean-Luc", name: "Short-sleeve undershirts", notes: "Size Medium", link: "", photo: null, private: false },
+    { id: "jl-2", ownerId: "m-jeanluc", ownerName: "Jean-Luc", name: "Lululemon Business Casual classic-cut pants", notes: "Size 30 x 32L", link: "", photo: "photos/jl-2.jpg", private: false },
+    { id: "jl-3", ownerId: "m-jeanluc", ownerName: "Jean-Luc", name: "G2000 shirts", notes: "", link: "", photo: "photos/jl-3.jpg", private: false },
 
     { id: "w-1", ownerId: "m-william", ownerName: "William", name: "Socks", notes: "", link: "", photo: null, private: false },
     { id: "w-2", ownerId: "m-william", ownerName: "William", name: "Tea Set", notes: "", link: "", photo: null, private: false },

@@ -3,68 +3,60 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#8b1e2d" />
+  <meta name="theme-color" content="#7a1c28" />
   <title>Family Gift Exchange</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <div id="app">
-    <header class="top">
-      <div class="brand">
-        <span class="tree" aria-hidden="true">🎄</span>
-        <div>
-          <h1>Family Gift Exchange</h1>
-          <p class="sub">Cheung family · keep gifts a surprise</p>
+    <header class="topbar">
+      <div class="topbar-brand">
+        <span class="topbar-mark" aria-hidden="true">🎁</span>
+        <div class="topbar-text">
+          <p class="topbar-kicker">Cheung family</p>
+          <h1>Gift Exchange</h1>
         </div>
       </div>
-      <div class="header-actions">
-        <button type="button" id="btn-share-link" class="btn ghost small" hidden>Copy link</button>
-        <a id="link-admin" class="btn ghost small" href="admin.html" hidden>Admin</a>
+      <div class="topbar-actions" id="topbar-actions">
+        <button type="button" id="btn-share-link" class="chip" hidden title="Copy family link">Copy link</button>
+        <a id="link-admin" class="chip" href="admin.html" hidden>Admin</a>
+        <button type="button" id="btn-logout" class="chip chip-muted" hidden>Sign out</button>
       </div>
     </header>
 
     <section id="screen-login" class="card">
-      <h2>Family login</h2>
-      <p class="hint">Use the phone number and login code Francky gave you.</p>
+      <h2>Welcome</h2>
+      <p class="hint">Open the personal link Francky sent on WhatsApp to sign in. Or use your name and login code below.</p>
       <label class="field">
-        <span>Country</span>
-        <select id="login-country" class="country-select" aria-label="Country code"></select>
+        <span>Name</span>
+        <input id="input-name" type="text" maxlength="40" autocomplete="nickname" placeholder="Your first name" />
       </label>
       <label class="field">
-        <span>Phone number</span>
-        <div class="phone-row">
-          <span id="login-dial" class="dial-badge">+852</span>
-          <input id="input-phone" type="tel" inputmode="tel" autocomplete="tel-national" placeholder="Mobile number" maxlength="16" />
-        </div>
-      </label>
-      <label class="field">
-        <span>Login code</span>
-        <input id="input-code" type="text" inputmode="text" autocomplete="one-time-code" placeholder="Code from Francky" maxlength="32" />
+        <span>Login code <span class="muted">(optional if you have a personal link)</span></span>
+        <input id="input-code" type="text" maxlength="32" placeholder="Code from Francky" />
       </label>
       <button type="button" id="btn-login" class="btn primary">Sign in</button>
-      <p id="login-open-note" class="privacy" hidden>Room setup not finished yet — Francky can open Admin to register family phones and codes.</p>
-      <p class="privacy">Simple shared family page. Private wishes stay hidden. Not bank-grade security.</p>
+      <p class="privacy">Stay signed in on this phone until you tap Sign out. Simple family page — not bank-grade security.</p>
     </section>
 
     <section id="screen-main" hidden>
-      <div class="whoami card thin">
+      <div class="whoami">
         <div>
           <span class="muted">Signed in as</span>
           <strong id="display-name"></strong>
-          <div class="phone-line muted" id="display-phone"></div>
         </div>
-        <button type="button" id="btn-logout" class="btn ghost small">Switch</button>
       </div>
 
       <nav class="tabs" role="tablist">
-        <button type="button" class="tab active" data-tab="mine" role="tab" aria-selected="true">My list</button>
+        <button type="button" class="tab active" data-tab="mine" role="tab" aria-selected="true">My lists</button>
         <button type="button" class="tab" data-tab="family" role="tab" aria-selected="false">Everyone</button>
       </nav>
 
       <section id="panel-mine" class="panel">
+        <div id="my-list-switcher" class="list-switcher" hidden></div>
         <div class="card">
-          <h2>My wish list</h2>
-          <p class="hint">You always see your private items. You won’t see who claimed or shared your gifts.</p>
+          <h2 id="my-list-title">My wish list</h2>
+          <p class="hint" id="my-list-hint">You always see your private items. You won’t see who claimed or shared your gifts.</p>
           <form id="form-add" class="add-form">
             <label class="field"><span>Gift idea <em>*</em></span><input id="item-name" required maxlength="160" placeholder="Add your first wish" /></label>
             <label class="field"><span>Notes</span><input id="item-notes" maxlength="240" placeholder="Optional" /></label>
@@ -75,7 +67,7 @@
               <button type="button" id="btn-clear-photo" class="btn ghost small">Remove photo</button>
             </div>
             <label class="check"><input type="checkbox" id="item-private" /><span>Private — others only see a private count</span></label>
-            <button type="submit" class="btn primary">Add to my list</button>
+            <button type="submit" class="btn primary">Add to this list</button>
           </form>
           <div id="my-items" class="items"></div>
         </div>

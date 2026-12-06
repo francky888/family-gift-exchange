@@ -3,17 +3,8 @@
 
   const DEFAULT_ROOM = "0413c5fa843b26816ceb6276";
   const POLL_MS = 2000;
-  const LS_USER = "giftx-user-v2";
-  const LS_STATE = "giftx-state-v1";
-  const LS_COUNTRY = "giftx-country-v1";
-
-  const COUNTRIES = [
-    { id: "HK", flag: "🇭🇰", name: "Hong Kong", dial: "+852" },
-    { id: "CA", flag: "🇨🇦", name: "Canada", dial: "+1" },
-    { id: "US", flag: "🇺🇸", name: "United States", dial: "+1" },
-    { id: "FR", flag: "🇫🇷", name: "France", dial: "+33" },
-    { id: "GB", flag: "🇬🇧", name: "United Kingdom", dial: "+44" }
-  ];
+  const LS_USER = "giftx-user-v3";
+  const LS_STATE = "giftx-state-v3";
 
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => Array.from(document.querySelectorAll(s));
@@ -23,7 +14,7 @@
     const q = u.searchParams.get("room");
     if (q && /^[a-zA-Z0-9_-]{8,64}$/.test(q)) return q;
     u.searchParams.set("room", DEFAULT_ROOM);
-    history.replaceState(null, "", u.pathname + "?" + u.searchParams.toString() + u.hash);
+    history.replaceState(null, "", u.pathname + "?" + u.searchParams.toString());
     return DEFAULT_ROOM;
   }
 
@@ -36,6 +27,7 @@
   let pollTimer = null;
   let writing = false;
   let selectedPersonKey = null;
+  let activeOwnerId = null; // which owned list is being edited
 
   function toast(msg) {
     const el = $("#toast");
@@ -49,77 +41,59 @@
     return prefix + "-" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
   }
 
-  function fillCountrySelect(sel, preferredId) {
-    sel.innerHTML = COUNTRIES.map((c) =>
-      `<option value="${c.id}">${c.flag} ${c.name} (${c.dial})</option>`
-    ).join("");
-    const saved = preferredId || localStorage.getItem(LS_COUNTRY) || "HK";
-    sel.value = COUNTRIES.some((c) => c.id === saved) ? saved : "HK";
+  function makeToken() {
+    const a = new Uint8Array(18);
+    crypto.getRandomValues(a);
+    return btoa(String.fromCharCode(...a)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
   }
 
-  function countryById(id) {
-    return COUNTRIES.find((c) => c.id === id) || COUNTRIES[0];
+  function firstName(name) {
+    let n = String(name || "").trim();
+    n = n.replace(/\s+Cheung\s*$/i, "").trim();
+    return n || name;
   }
 
-  function bindCountry(sel, dialEl) {
-    const sync = () => {
-      const c = countryById(sel.value);
-      dialEl.textContent = c.dial;
-      localStorage.setItem(LS_COUNTRY, c.id);
-    };
-    sel.addEventListener("change", sync);
-    sync();
-  }
-
-  function toE164(countryId, national) {
-    const c = countryById(countryId);
-    let n = String(national || "").replace(/[^\d]/g, "");
-    if (c.dial === "+1" && n.length === 11 && n.startsWith("1")) n = n.slice(1);
-    if (c.dial === "+852" && n.startsWith("852")) n = n.slice(3);
-    if ((c.dial === "+33" || c.dial === "+44") && n.startsWith("0")) n = n.slice(1);
-    return c.dial + n;
-  }
-
-  function shareUrl() {
+  function roomUrl(extra) {
     const u = new URL(location.href);
     u.hash = "";
     u.search = "";
+    u.pathname = u.pathname.replace(/admin\.html$/, "index.html");
     u.searchParams.set("room", ROOM);
-    return u.origin + u.pathname.replace(/admin\.html$/, "index.html") + "?" + u.searchParams.toString();
+    if (extra) Object.entries(extra).forEach(([k, v]) => u.searchParams.set(k, v));
+    return u.toString();
   }
 
-  function photoSrc(photo) {
-    if (!photo) return null;
-    return photo;
+  function personalUrl(token) {
+    return roomUrl({ login: token });
   }
 
   function buildSeedState() {
-    const seed = window.GIFT_SEED || { members: [], items: [] };
+    const seed = window.GIFT_SEED;
     const now = Date.now();
     return {
-      version: 3,
+      version: 4,
       seeded: true,
-      admin: null,
+      admin: { memberId: "m-francky", name: "Francky", setupAt: now },
       members: seed.members.map((m) => ({
         id: m.id,
-        name: m.name,
-        phone: m.phone,
+        name: firstName(m.name),
+        loginToken: m.loginToken,
         code: m.code || null,
-        placeholder: !!m.placeholder,
-        countryId: m.phone && m.phone.startsWith("+852") ? "HK" : "CA"
+        isAdmin: !!m.isAdmin,
+        isJoint: !!m.isJoint,
+        jointOwnerIds: m.jointOwnerIds ? [...m.jointOwnerIds] : null
       })),
       items: seed.items.map((it) => ({
         id: it.id,
         ownerId: it.ownerId,
-        ownerName: it.ownerName,
-        ownerPhone: (seed.members.find((m) => m.id === it.ownerId) || {}).phone || "",
+        ownerName: firstName(it.ownerName),
         name: it.name,
         notes: it.notes || "",
         link: it.link || "",
         photo: it.photo || null,
         private: !!it.private,
         claimedBy: null,
-        claimedByPhone: null,
+        claimedById: null,
         claimedAt: null,
         sharers: [],
         createdAt: now,
@@ -130,46 +104,124 @@
   }
 
   function migrateState(raw) {
-    if (!raw || typeof raw !== "object") return buildSeedState();
     const seed = buildSeedState();
+    if (!raw || typeof raw !== "object") return seed;
+
     const s = {
-      version: 3,
+      version: 4,
       seeded: true,
-      admin: raw.admin || null,
+      admin: null,
       members: Array.isArray(raw.members) ? raw.members.map((m) => ({ ...m })) : [],
       items: Array.isArray(raw.items) ? raw.items.map((i) => ({ ...i })) : [],
       updatedAt: raw.updatedAt || Date.now()
     };
 
-    // keep seed list owners / items without wiping live claims
-    for (const m of seed.members) {
-      if (!s.members.some((x) => x.id === m.id || x.phone === m.phone)) s.members.push({ ...m });
+    // Drop phone fields; normalize names
+    for (const m of s.members) {
+      m.name = firstName(m.name);
+      delete m.phone;
+      delete m.countryId;
+      delete m.placeholder;
+      if (!m.loginToken) m.loginToken = makeToken();
+      if (!("code" in m)) m.code = null;
+      if (!("isJoint" in m)) m.isJoint = false;
+      if (!("jointOwnerIds" in m)) m.jointOwnerIds = null;
+      if (!("isAdmin" in m)) m.isAdmin = false;
     }
+
+    // Map old Francky id to keep continuity of claims by name
+    const oldFrancky = s.members.find((m) => firstName(m.name) === "Francky");
+    if (oldFrancky) {
+      oldFrancky.isAdmin = true;
+      if (!oldFrancky.loginToken) oldFrancky.loginToken = seed.members.find((x) => x.id === "m-francky").loginToken;
+      // Prefer stable seed token if missing custom
+      const seedTok = seed.members.find((x) => x.name === "Francky");
+      if (seedTok && (!oldFrancky.loginToken || oldFrancky.loginToken.length < 10)) oldFrancky.loginToken = seedTok.loginToken;
+    }
+
+    // Ensure all seed members exist (by name)
+    for (const sm of seed.members) {
+      let m = s.members.find((x) => firstName(x.name).toLowerCase() === sm.name.toLowerCase());
+      if (!m) {
+        // special: jean-luc id
+        if (sm.id === "m-jeanluc") m = s.members.find((x) => x.id === "m-jeanluc");
+        if (sm.id === "m-william") m = s.members.find((x) => x.id === "m-william");
+      }
+      if (!m) {
+        s.members.push({ ...sm });
+      } else {
+        m.name = sm.name;
+        if (sm.id === "m-jeanluc" || sm.id === "m-william" || sm.id === "m-parents") m.id = sm.id;
+        if (!m.loginToken) m.loginToken = sm.loginToken;
+        // Keep existing stable token if present
+        if (sm.isJoint) {
+          m.isJoint = true;
+          m.jointOwnerIds = [...sm.jointOwnerIds];
+        }
+        if (sm.isAdmin) m.isAdmin = true;
+      }
+    }
+
+    // Admin migration from phone-based admin
+    if (raw.admin && raw.admin.name) {
+      const adm = s.members.find((m) => firstName(m.name) === firstName(raw.admin.name)) ||
+        s.members.find((m) => m.isAdmin) ||
+        s.members.find((m) => m.name === "Francky");
+      if (adm) s.admin = { memberId: adm.id, name: adm.name, setupAt: raw.admin.setupAt || Date.now() };
+    } else if (raw.admin && raw.admin.memberId) {
+      const adm = s.members.find((m) => m.id === raw.admin.memberId) || s.members.find((m) => m.name === "Francky");
+      if (adm) s.admin = { memberId: adm.id, name: adm.name, setupAt: raw.admin.setupAt || Date.now() };
+    }
+    if (!s.admin) {
+      const adm = s.members.find((m) => m.isAdmin) || s.members.find((m) => m.name === "Francky");
+      if (adm) s.admin = { memberId: adm.id, name: adm.name, setupAt: Date.now() };
+    }
+
+    // Items: keep claims/shares/photos/privacy; fix owner names; drop ownerPhone
     const byId = new Map(s.items.map((i) => [i.id, i]));
+    for (const it of s.items) {
+      delete it.ownerPhone;
+      delete it.claimedByPhone;
+      it.ownerName = firstName(it.ownerName);
+      if (it.ownerName === "Jean-Luc" || /jean-?luc/i.test(String(it.ownerId))) {
+        it.ownerId = "m-jeanluc";
+        it.ownerName = "Jean-Luc";
+      }
+      if (!Array.isArray(it.sharers)) it.sharers = [];
+      // migrate sharers phones away — keep name/id if present
+      it.sharers = it.sharers.map((sh) => ({
+        name: firstName(sh.name),
+        memberId: sh.memberId || null
+      })).filter((sh) => sh.name);
+      if (it.claimedBy) it.claimedBy = firstName(it.claimedBy);
+      if (!("claimedById" in it)) it.claimedById = null;
+      // try attach claimedById from name
+      if (it.claimedBy && !it.claimedById) {
+        const cm = s.members.find((m) => m.name.toLowerCase() === it.claimedBy.toLowerCase());
+        if (cm) it.claimedById = cm.id;
+      }
+      if (typeof it.private !== "boolean") it.private = false;
+    }
+
     for (const it of seed.items) {
       if (!byId.has(it.id)) {
         s.items.push({ ...it });
       } else {
         const cur = byId.get(it.id);
-        // attach seed photos if missing; never clear live claims/sharers/private
         if (!cur.photo && it.photo) cur.photo = it.photo;
         if (!cur.link && it.link) cur.link = it.link;
-        if (typeof cur.private !== "boolean") cur.private = false;
-        if (!Array.isArray(cur.sharers)) cur.sharers = [];
-        if (!("claimedBy" in cur)) cur.claimedBy = null;
-        if (!("claimedByPhone" in cur)) cur.claimedByPhone = null;
-        if (!("claimedAt" in cur)) cur.claimedAt = null;
+        cur.ownerId = it.ownerId;
+        cur.ownerName = it.ownerName;
       }
     }
-    for (const it of s.items) {
-      if (!Array.isArray(it.sharers)) it.sharers = [];
-      if (typeof it.private !== "boolean") it.private = false;
-      if (!("photo" in it)) it.photo = null;
+
+    // Ensure Francky seed token if admin member still has old random and we want reportable links —
+    // DO NOT rotate existing tokens. Only fill missing.
+    for (const sm of seed.members) {
+      const m = s.members.find((x) => x.name.toLowerCase() === sm.name.toLowerCase());
+      if (m && !m.loginToken) m.loginToken = sm.loginToken;
     }
-    for (const m of s.members) {
-      if (!("code" in m)) m.code = m.code || null;
-      if (!("placeholder" in m)) m.placeholder = !!(m.phone && String(m.phone).includes("-seed-"));
-    }
+
     return s;
   }
 
@@ -195,15 +247,12 @@
   }
 
   async function initState() {
-    let remote = null, local = loadLocal();
-    try { remote = await fetchRemote(); } catch (_) { remote = null; }
-    if (remote && remote.seeded) state = migrateState(remote);
-    else if (local && local.seeded) state = migrateState(local);
+    let remote = null;
+    try { remote = await fetchRemote(); } catch (_) {}
+    const local = loadLocal();
+    if (remote && (remote.seeded || remote.members)) state = migrateState(remote);
+    else if (local) state = migrateState(local);
     else state = buildSeedState();
-    if (remote && local && remote.updatedAt && local.updatedAt && local.updatedAt > remote.updatedAt) {
-      // prefer remote for multi-device truth unless local is newer migration — still migrate remote first then overlay photos only
-      state = migrateState(remote);
-    }
     state = migrateState(state);
     saveLocal();
     try { await putRemote(state); } catch (_) {}
@@ -262,19 +311,29 @@
     });
   }
 
-  function registeredMembers() {
-    return (state.members || []).filter((m) => m.code && m.phone && !m.placeholder && !String(m.phone).includes("-seed-"));
+  function memberById(id) { return (state.members || []).find((m) => m.id === id); }
+  function memberByName(name) {
+    const n = firstName(name).toLowerCase();
+    return (state.members || []).find((m) => m.name.toLowerCase() === n);
   }
 
-  function gateEnabled() {
-    return registeredMembers().length > 0 || !!(state.admin && state.admin.phone);
+  function ownedListIds(u) {
+    if (!u) return [];
+    const ids = [u.memberId];
+    for (const m of state.members) {
+      if (m.isJoint && Array.isArray(m.jointOwnerIds) && m.jointOwnerIds.includes(u.memberId)) ids.push(m.id);
+    }
+    return ids;
   }
 
-  function isOwner(item) {
-    if (!user) return false;
-    if (item.ownerPhone && user.phone && item.ownerPhone === user.phone) return true;
-    if (item.ownerId && user.memberId && item.ownerId === user.memberId) return true;
-    return false;
+  function isOwnerOfItem(item, u = user) {
+    if (!u) return false;
+    return ownedListIds(u).includes(item.ownerId);
+  }
+
+  function isRecipientBlind(item, u = user) {
+    // owners of the list (including Parents joint owners) must not see claim/share status
+    return isOwnerOfItem(item, u);
   }
 
   function escapeHtml(s) {
@@ -284,9 +343,11 @@
 
   function participants(item) {
     const list = [];
-    if (item.claimedBy && item.claimedByPhone) list.push({ name: item.claimedBy, phone: item.claimedByPhone });
-    for (const s of item.sharers || []) {
-      if (!list.some((x) => x.phone === s.phone)) list.push(s);
+    if (item.claimedBy) list.push({ name: item.claimedBy, memberId: item.claimedById || null });
+    for (const sh of item.sharers || []) {
+      if (!list.some((x) => (x.memberId && sh.memberId && x.memberId === sh.memberId) || x.name === sh.name)) {
+        list.push({ name: sh.name, memberId: sh.memberId || null });
+      }
     }
     return list;
   }
@@ -295,32 +356,96 @@
     return !!(item.claimedBy || (item.sharers && item.sharers.length));
   }
 
+  function iAmIn(item, u = user) {
+    if (!u) return false;
+    return participants(item).some((p) => p.memberId === u.memberId || p.name.toLowerCase() === u.name.toLowerCase());
+  }
+
   function statusLabel(item) {
     const parts = participants(item);
     if (!parts.length) return { cls: "open", text: "Available" };
-    if ((item.sharers || []).length) {
-      return { cls: "shared", text: "Shared · " + parts.map((p) => p.name).join(", ") };
-    }
+    if ((item.sharers || []).length) return { cls: "shared", text: "Shared · " + parts.map((p) => p.name).join(", ") };
     return { cls: "taken", text: "Taken · " + parts[0].name };
   }
 
+  function persistUser(u) {
+    user = u;
+    localStorage.setItem(LS_USER + ":" + ROOM, JSON.stringify(u));
+  }
+
+  function clearUser() {
+    user = null;
+    localStorage.removeItem(LS_USER + ":" + ROOM);
+  }
+
+  function validateSession(u) {
+    if (!u || !u.memberId || !u.loginToken) return null;
+    const m = memberById(u.memberId);
+    if (!m) return null;
+    if (m.loginToken !== u.loginToken) return null;
+    return { memberId: m.id, name: m.name, loginToken: m.loginToken };
+  }
+
+  function signInMember(m, { cleanUrl } = {}) {
+    persistUser({ memberId: m.id, name: m.name, loginToken: m.loginToken });
+    activeOwnerId = m.isJoint ? m.id : m.id;
+    // If signed in as Angeline/Vincent, default to their personal list
+    if (!m.isJoint) activeOwnerId = m.id;
+    selectedPersonKey = null;
+    if (cleanUrl) {
+      const u = new URL(location.href);
+      u.searchParams.delete("login");
+      u.searchParams.set("room", ROOM);
+      history.replaceState(null, "", u.pathname + "?" + u.searchParams.toString());
+    }
+    showMain();
+    toast("Signed in as " + m.name);
+  }
+
+  function renderMySwitcher() {
+    const box = $("#my-list-switcher");
+    const ids = ownedListIds(user);
+    if (ids.length <= 1) {
+      box.hidden = true;
+      box.innerHTML = "";
+      activeOwnerId = ids[0] || user.memberId;
+      return;
+    }
+    box.hidden = false;
+    if (!ids.includes(activeOwnerId)) activeOwnerId = user.memberId;
+    box.innerHTML = ids.map((id) => {
+      const m = memberById(id);
+      const label = m ? m.name : id;
+      return `<button type="button" class="chip ${id === activeOwnerId ? "active" : ""}" data-owner="${escapeHtml(id)}">${escapeHtml(label)}</button>`;
+    }).join("");
+  }
+
   function renderMyItems() {
+    renderMySwitcher();
+    const owner = memberById(activeOwnerId) || memberById(user.memberId);
+    $("#my-list-title").textContent = owner && owner.id !== user.memberId
+      ? `${owner.name} list`
+      : "My wish list";
+    $("#my-list-hint").textContent = owner && owner.isJoint
+      ? "Gifts for Angeline & Vincent together. You both can edit this list. You won’t see who claimed these gifts."
+      : "You always see your private items. You won’t see who claimed or shared your gifts.";
+
     const box = $("#my-items");
-    const mine = state.items.filter((it) => isOwner(it));
+    const mine = state.items.filter((it) => it.ownerId === activeOwnerId);
     if (!mine.length) {
       box.innerHTML = `<div class="empty">Add your first wish above — public or private.</div>`;
       return;
     }
     box.innerHTML = mine.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).map((it) => {
-      const src = photoSrc(it.photo);
+      // recipient-blind: no claim status
       return `<article class="item ${it.private ? "private-own" : ""}" data-id="${escapeHtml(it.id)}">
         <div class="item-top">
           <h3>${escapeHtml(it.name)}</h3>
-          ${it.private ? `<span class="badge private">Private</span>` : `<span class="badge open">On your list</span>`}
+          ${it.private ? `<span class="badge private">Private</span>` : `<span class="badge open">On this list</span>`}
         </div>
         ${it.notes ? `<p class="notes">${escapeHtml(it.notes)}</p>` : ""}
         ${it.link ? `<p class="meta"><a class="linkish" href="${escapeHtml(it.link)}" target="_blank" rel="noopener">Open link</a></p>` : ""}
-        ${src ? `<img class="thumb" src="${escapeHtml(src)}" alt="" />` : ""}
+        ${it.photo ? `<img class="thumb" src="${escapeHtml(it.photo)}" alt="" />` : ""}
         <div class="actions">
           <button type="button" class="btn ghost small" data-act="edit">Edit</button>
           <button type="button" class="btn ghost small" data-act="toggle-private">${it.private ? "Make public" : "Make private"}</button>
@@ -333,13 +458,13 @@
   function ownerGroups() {
     const byOwner = new Map();
     for (const it of state.items) {
-      const key = it.ownerId || it.ownerPhone || it.ownerName;
-      if (!byOwner.has(key)) byOwner.set(key, { key, ownerId: it.ownerId, ownerName: it.ownerName, ownerPhone: it.ownerPhone, items: [] });
+      const key = it.ownerId || it.ownerName;
+      if (!byOwner.has(key)) byOwner.set(key, { key, ownerId: it.ownerId, ownerName: firstName(it.ownerName), items: [] });
       byOwner.get(key).items.push(it);
     }
     for (const m of state.members) {
-      if (![...byOwner.values()].some((g) => g.ownerId === m.id || g.ownerPhone === m.phone)) {
-        byOwner.set(m.id, { key: m.id, ownerId: m.id, ownerName: m.name, ownerPhone: m.phone, items: [] });
+      if (![...byOwner.values()].some((g) => g.ownerId === m.id)) {
+        byOwner.set(m.id, { key: m.id, ownerId: m.id, ownerName: m.name, items: [] });
       }
     }
     return [...byOwner.values()].sort((a, b) => a.ownerName.localeCompare(b.ownerName));
@@ -348,20 +473,16 @@
   function renderPersonPicker() {
     const box = $("#person-picker");
     const groups = ownerGroups();
-    if (!groups.length) {
-      box.innerHTML = `<div class="empty">No lists yet.</div>`;
-      return;
-    }
     box.innerHTML = groups.map((g) => {
-      const mine = user && ((g.ownerPhone && g.ownerPhone === user.phone) || (g.ownerId && g.ownerId === user.memberId));
+      const mine = ownedListIds(user).includes(g.ownerId);
       const pub = g.items.filter((i) => !i.private);
       const priv = g.items.filter((i) => i.private).length;
       const open = pub.filter((i) => !isTaken(i)).length;
       const summary = mine
-        ? `${g.items.length} wish${g.items.length === 1 ? "" : "es"} (your list)`
+        ? `${g.items.length} wish${g.items.length === 1 ? "" : "es"} (yours — open My lists)`
         : `${open} available · ${pub.length - open} claimed/shared${priv ? ` · ${priv} private` : ""}`;
       return `<button type="button" class="person-btn" data-person="${escapeHtml(g.key)}">
-        <strong>${escapeHtml(g.ownerName)}${mine ? " (you)" : ""}</strong>
+        <strong>${escapeHtml(g.ownerName)}${mine ? " · you" : ""}</strong>
         <span>${escapeHtml(summary)}</span>
       </button>`;
     }).join("");
@@ -370,15 +491,12 @@
   function renderPersonList(key) {
     const g = ownerGroups().find((x) => x.key === key);
     const body = $("#person-list-body");
-    if (!g) {
-      body.innerHTML = `<div class="empty">Person not found.</div>`;
-      return;
-    }
-    const mine = user && ((g.ownerPhone && g.ownerPhone === user.phone) || (g.ownerId && g.ownerId === user.memberId));
+    if (!g) { body.innerHTML = `<div class="empty">Person not found.</div>`; return; }
+    const mine = ownedListIds(user).includes(g.ownerId);
     if (mine) {
       body.innerHTML = `<article class="card person-card">
-        <h2>${escapeHtml(g.ownerName)} <span class="muted">(you)</span></h2>
-        <p class="count">Open <strong>My list</strong> to edit. Claim/share status is hidden so gifts stay a surprise.</p>
+        <h2>${escapeHtml(g.ownerName)} <span class="muted">(your list)</span></h2>
+        <p class="count">Open <strong>My lists</strong> to edit. Claim/share status stays hidden so gifts are a surprise.</p>
       </article>`;
       return;
     }
@@ -389,14 +507,11 @@
     if (!publicItems.length && !privateCount) html += `<div class="empty">No wishes yet.</div>`;
     html += publicItems.sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).map((it) => {
       const st = statusLabel(it);
-      const parts = participants(it);
-      const iAmIn = parts.some((p) => p.phone === user.phone);
-      const src = photoSrc(it.photo);
       let actions = "";
       if (!isTaken(it)) {
         actions = `<button type="button" class="btn primary small" data-act="claim">I'll get this</button>
                    <button type="button" class="btn ghost small" data-act="share">Share with…</button>`;
-      } else if (iAmIn) {
+      } else if (iAmIn(it)) {
         actions = `<button type="button" class="btn ghost small" data-act="share">Edit share</button>
                    <button type="button" class="btn ghost small" data-act="leave">Leave / unclaim</button>`;
       } else {
@@ -406,7 +521,7 @@
         <div class="item-top"><h3>${escapeHtml(it.name)}</h3><span class="badge ${st.cls}">${escapeHtml(st.text)}</span></div>
         ${it.notes ? `<p class="notes">${escapeHtml(it.notes)}</p>` : ""}
         ${it.link ? `<p class="meta"><a class="linkish" href="${escapeHtml(it.link)}" target="_blank" rel="noopener">Open link</a></p>` : ""}
-        ${src ? `<img class="thumb" src="${escapeHtml(src)}" alt="" />` : ""}
+        ${it.photo ? `<img class="thumb" src="${escapeHtml(it.photo)}" alt="" />` : ""}
         <div class="actions">${actions}</div>
       </article>`;
     }).join("");
@@ -427,13 +542,16 @@
     }
   }
 
+  function isAdminUser() {
+    return !!(user && state.admin && state.admin.memberId === user.memberId);
+  }
+
   function render() {
     if (!user || !state) return;
     $("#display-name").textContent = user.name;
-    $("#display-phone").textContent = user.phone;
-    const isAdmin = state.admin && state.admin.phone === user.phone;
-    $("#link-admin").hidden = !isAdmin;
-    // keep room on admin link
+    $("#btn-share-link").hidden = false;
+    $("#btn-logout").hidden = false;
+    $("#link-admin").hidden = !isAdminUser();
     $("#link-admin").href = `admin.html?room=${encodeURIComponent(ROOM)}`;
     renderMyItems();
     renderFamily();
@@ -442,76 +560,58 @@
   function showMain() {
     $("#screen-login").hidden = true;
     $("#screen-main").hidden = false;
-    $("#btn-share-link").hidden = false;
     render();
   }
   function showLogin() {
     $("#screen-login").hidden = false;
     $("#screen-main").hidden = true;
     $("#btn-share-link").hidden = true;
+    $("#btn-logout").hidden = true;
     $("#link-admin").hidden = true;
-    // Admin link visible on login only as plain URL hint via open note; family uses admin.html directly
-    $("#login-open-note").hidden = gateEnabled();
-    // Always show a discreet admin entry for first-time setup when no admin yet
-    if (!state.admin) {
-      $("#link-admin").hidden = false;
-      $("#link-admin").href = `admin.html?room=${encodeURIComponent(ROOM)}`;
-      $("#link-admin").textContent = "Admin setup";
-    }
   }
 
   async function onLogin() {
-    const countryId = $("#login-country").value;
-    const phone = toE164(countryId, $("#input-phone").value);
+    const name = firstName($("#input-name").value);
     const code = ($("#input-code").value || "").trim();
-    if (phone.replace(/\D/g, "").length < 8) { toast("Enter a full phone number"); return; }
-
-    if (!gateEnabled()) {
-      toast("Ask Francky to finish Admin setup first");
+    if (!name) { toast("Enter your first name"); return; }
+    const m = memberByName(name);
+    if (!m) { toast("Name not found — ask Francky for your link"); return; }
+    if (m.code) {
+      if (!code || String(m.code) !== code) { toast("Wrong login code"); return; }
+    } else if (!code) {
+      toast("Use your personal WhatsApp link, or ask Francky for a code");
+      return;
+    } else {
+      toast("No code set for this person — use the personal link");
       return;
     }
-    const m = registeredMembers().find((x) => x.phone === phone);
-    if (!m || String(m.code) !== code) {
-      toast("Phone or login code not recognised");
-      return;
-    }
-    user = { phone: m.phone, name: m.name, memberId: m.id, countryId };
-    localStorage.setItem(LS_USER + ":" + ROOM, JSON.stringify(user));
-    showMain();
-    toast("Welcome, " + m.name);
-  }
-
-  function validateSession() {
-    if (!user) return false;
-    if (!gateEnabled()) return false;
-    const m = registeredMembers().find((x) => x.phone === user.phone);
-    if (!m || (user.memberId && m.id !== user.memberId && m.phone !== user.phone)) {
-      // allow match by phone even if id differs
-    }
-    if (!m) return false;
-    user.name = m.name;
-    user.memberId = m.id;
-    return true;
+    signInMember(m);
   }
 
   async function onAdd(e) {
     e.preventDefault();
     const name = ($("#item-name").value || "").trim();
     if (!name) return;
+    const ownerId = activeOwnerId || user.memberId;
+    const owner = memberById(ownerId);
+    if (!ownedListIds(user).includes(ownerId)) { toast("You can’t edit that list"); return; }
     const photo = pendingPhoto;
     await mutate((s) => {
-      let m = s.members.find((x) => x.phone === user.phone);
-      if (!m) {
-        m = { id: uid("m"), phone: user.phone, name: user.name, code: null, placeholder: false };
-        s.members.push(m);
-      }
-      user.memberId = m.id;
       s.items.push({
-        id: uid("i"), ownerId: m.id, ownerName: user.name, ownerPhone: user.phone,
-        name, notes: ($("#item-notes").value || "").trim(), link: ($("#item-link").value || "").trim(),
-        photo, private: $("#item-private").checked,
-        claimedBy: null, claimedByPhone: null, claimedAt: null, sharers: [],
-        createdAt: Date.now(), updatedAt: Date.now()
+        id: uid("i"),
+        ownerId,
+        ownerName: owner ? owner.name : user.name,
+        name,
+        notes: ($("#item-notes").value || "").trim(),
+        link: ($("#item-link").value || "").trim(),
+        photo,
+        private: $("#item-private").checked,
+        claimedBy: null,
+        claimedById: null,
+        claimedAt: null,
+        sharers: [],
+        createdAt: Date.now(),
+        updatedAt: Date.now()
       });
       return s;
     });
@@ -525,35 +625,35 @@
     const ok = await mutate((s) => {
       const it = s.items.find((x) => x.id === id);
       if (!it) return false;
-      if (isOwner(it)) { toast("You can’t claim your own item"); return false; }
+      if (isOwnerOfItem(it)) { toast("You can’t claim your own item"); return false; }
       if (it.private) { toast("That item is private"); return false; }
       if (isTaken(it)) { toast("Already taken or shared"); return false; }
       it.claimedBy = user.name;
-      it.claimedByPhone = user.phone;
+      it.claimedById = user.memberId;
       it.claimedAt = Date.now();
       it.sharers = [];
       it.updatedAt = Date.now();
       return s;
     });
     const it = state.items.find((x) => x.id === id);
-    if (it && it.claimedByPhone && it.claimedByPhone !== user.phone) toast("Someone else got there first");
+    if (it && it.claimedById && it.claimedById !== user.memberId) toast("Someone else got there first");
     else if (ok) toast("Claimed");
   }
 
   function openShareDialog(id) {
     const it = state.items.find((x) => x.id === id);
-    if (!it || isOwner(it) || it.private) return;
-    if (isTaken(it) && !participants(it).some((p) => p.phone === user.phone)) {
-      toast("Already taken or shared");
-      return;
-    }
+    if (!it || isOwnerOfItem(it) || it.private) return;
+    if (isTaken(it) && !iAmIn(it)) { toast("Already taken or shared"); return; }
     $("#share-item-id").value = id;
-    const candidates = registeredMembers().filter((m) => m.phone !== it.ownerPhone && m.phone !== user.phone);
-    const current = new Set((it.sharers || []).map((s) => s.phone));
-    // also include placeholder-named people from lists? only registered
+    const candidates = state.members.filter((m) =>
+      m.id !== it.ownerId &&
+      m.id !== user.memberId &&
+      !m.isJoint // don't share-with the Parents joint persona as a buyer
+    );
+    const current = new Set((it.sharers || []).map((s) => s.memberId || s.name));
     $("#share-member-list").innerHTML = candidates.length
-      ? candidates.map((m) => `<label class="check"><input type="checkbox" value="${escapeHtml(m.phone)}" data-name="${escapeHtml(m.name)}" ${current.has(m.phone) ? "checked" : ""}/><span>${escapeHtml(m.name)} · ${escapeHtml(m.phone)}</span></label>`).join("")
-      : `<div class="empty">No other registered family members yet. Add them in Admin, or claim alone.</div>`;
+      ? candidates.map((m) => `<label class="check"><input type="checkbox" value="${escapeHtml(m.id)}" data-name="${escapeHtml(m.name)}" ${(current.has(m.id) || current.has(m.name)) ? "checked" : ""}/><span>${escapeHtml(m.name)}</span></label>`).join("")
+      : `<div class="empty">No other people to share with yet.</div>`;
     $("#share-dialog").showModal();
   }
 
@@ -561,17 +661,15 @@
     e.preventDefault();
     const id = $("#share-item-id").value;
     const picks = $$("#share-member-list input[type=checkbox]:checked").map((el) => ({
-      phone: el.value, name: el.dataset.name
+      memberId: el.value, name: el.dataset.name
     }));
     await mutate((s) => {
       const it = s.items.find((x) => x.id === id);
       if (!it) return false;
-      if (isOwner(it) || it.private) return false;
-      const parts = participants(it);
-      const iAmIn = parts.some((p) => p.phone === user.phone);
-      if (isTaken(it) && !iAmIn) { toast("Already taken or shared"); return false; }
+      if (isOwnerOfItem(it) || it.private) return false;
+      if (isTaken(it) && !iAmIn(it)) { toast("Already taken or shared"); return false; }
       it.claimedBy = user.name;
-      it.claimedByPhone = user.phone;
+      it.claimedById = user.memberId;
       it.claimedAt = it.claimedAt || Date.now();
       it.sharers = picks;
       it.updatedAt = Date.now();
@@ -585,18 +683,16 @@
     await mutate((s) => {
       const it = s.items.find((x) => x.id === id);
       if (!it) return false;
-      const parts = participants(it);
-      if (!parts.some((p) => p.phone === user.phone)) return false;
-      // remove self
-      it.sharers = (it.sharers || []).filter((p) => p.phone !== user.phone);
-      if (it.claimedByPhone === user.phone) {
+      if (!iAmIn(it)) return false;
+      it.sharers = (it.sharers || []).filter((p) => p.memberId !== user.memberId && p.name !== user.name);
+      if (it.claimedById === user.memberId || it.claimedBy === user.name) {
         if (it.sharers.length) {
           const next = it.sharers.shift();
           it.claimedBy = next.name;
-          it.claimedByPhone = next.phone;
+          it.claimedById = next.memberId;
         } else {
           it.claimedBy = null;
-          it.claimedByPhone = null;
+          it.claimedById = null;
           it.claimedAt = null;
         }
       }
@@ -610,7 +706,7 @@
     if (!confirm("Remove this wish?")) return;
     await mutate((s) => {
       const it = s.items.find((x) => x.id === id);
-      if (!it || !isOwner(it)) return false;
+      if (!it || !isOwnerOfItem(it)) return false;
       s.items = s.items.filter((x) => x.id !== id);
       return s;
     });
@@ -619,7 +715,7 @@
   async function togglePrivate(id) {
     await mutate((s) => {
       const it = s.items.find((x) => x.id === id);
-      if (!it || !isOwner(it)) return false;
+      if (!it || !isOwnerOfItem(it)) return false;
       it.private = !it.private;
       it.updatedAt = Date.now();
       return s;
@@ -628,7 +724,7 @@
 
   function openEdit(id) {
     const it = state.items.find((x) => x.id === id);
-    if (!it || !isOwner(it)) return;
+    if (!it || !isOwnerOfItem(it)) return;
     $("#edit-id").value = it.id;
     $("#edit-name").value = it.name;
     $("#edit-notes").value = it.notes || "";
@@ -652,7 +748,7 @@
     }
     await mutate((s) => {
       const it = s.items.find((x) => x.id === id);
-      if (!it || !isOwner(it)) return false;
+      if (!it || !isOwnerOfItem(it)) return false;
       it.name = name;
       it.notes = ($("#edit-notes").value || "").trim();
       it.link = ($("#edit-link").value || "").trim();
@@ -672,24 +768,15 @@
       const remote = migrateState(await fetchRemote());
       if (remote.updatedAt && state && remote.updatedAt !== state.updatedAt) {
         state = remote; saveLocal();
-        if (!validateSession()) {
-          localStorage.removeItem(LS_USER + ":" + ROOM);
-          user = null; showLogin(); toast("Please sign in again");
-          return;
-        }
+        const ok = validateSession(user);
+        if (!ok) { clearUser(); showLogin(); toast("Signed out — member removed or link changed"); return; }
+        user = ok;
         render(); setSync("Updated just now");
       } else setSync("Up to date");
     } catch (_) { setSync("Offline · showing this phone’s copy"); }
   }
 
   async function boot() {
-    // preserve room on admin link from login
-    const adminHref = `admin.html?room=${encodeURIComponent(ROOM)}`;
-    $("#link-admin").href = adminHref;
-
-    fillCountrySelect($("#login-country"));
-    bindCountry($("#login-country"), $("#login-dial"));
-
     $$(".tab").forEach((btn) => btn.addEventListener("click", () => {
       $$(".tab").forEach((b) => {
         b.classList.toggle("active", b === btn);
@@ -720,24 +807,25 @@
     $("#btn-edit-cancel").addEventListener("click", () => $("#edit-dialog").close());
     $("#form-share").addEventListener("submit", saveShare);
     $("#btn-share-cancel").addEventListener("click", () => $("#share-dialog").close());
-    $("#btn-logout").addEventListener("click", () => {
-      localStorage.removeItem(LS_USER + ":" + ROOM);
-      user = null; selectedPersonKey = null; showLogin();
-    });
+    $("#btn-logout").addEventListener("click", () => { clearUser(); showLogin(); toast("Signed out"); });
     $("#btn-share-link").addEventListener("click", async () => {
-      const url = shareUrl();
-      try { await navigator.clipboard.writeText(url); toast("Share link copied"); }
+      const url = roomUrl();
+      try { await navigator.clipboard.writeText(url); toast("Family link copied"); }
       catch (_) { prompt("Copy this link:", url); }
     });
     $("#btn-back-people").addEventListener("click", () => { selectedPersonKey = null; renderFamily(); });
-
+    $("#my-list-switcher").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-owner]");
+      if (!btn) return;
+      activeOwnerId = btn.dataset.owner;
+      renderMyItems();
+    });
     $("#person-picker").addEventListener("click", (e) => {
       const btn = e.target.closest("[data-person]");
       if (!btn) return;
       selectedPersonKey = btn.dataset.person;
       renderFamily();
     });
-
     $("#my-items").addEventListener("click", (e) => {
       const btn = e.target.closest("[data-act]");
       if (!btn) return;
@@ -747,7 +835,6 @@
       if (btn.dataset.act === "delete") deleteItem(id);
       if (btn.dataset.act === "toggle-private") togglePrivate(id);
     });
-
     $("#person-list-body").addEventListener("click", (e) => {
       const btn = e.target.closest("[data-act]");
       if (!btn) return;
@@ -761,21 +848,31 @@
     setSync("Loading…");
     await initState();
 
-    // Fix admin link with room
-    $("#back-app") && ($("#back-app").href = shareUrl());
+    // Magic link login
+    const params = new URLSearchParams(location.search);
+    const loginTok = params.get("login");
+    if (loginTok) {
+      const m = state.members.find((x) => x.loginToken === loginTok);
+      if (m) {
+        signInMember(m, { cleanUrl: true });
+        clearInterval(pollTimer);
+        pollTimer = setInterval(poll, POLL_MS);
+        return;
+      }
+      toast("Login link not recognised");
+    }
 
     try {
       const saved = JSON.parse(localStorage.getItem(LS_USER + ":" + ROOM) || "null");
-      if (saved && saved.phone) {
-        user = saved;
-        if (validateSession()) showMain();
-        else {
-          localStorage.removeItem(LS_USER + ":" + ROOM);
-          user = null;
-          showLogin();
-          if (gateEnabled()) toast("Please sign in with your phone and code");
-        }
-      } else showLogin();
+      const ok = validateSession(saved);
+      if (ok) {
+        user = ok;
+        activeOwnerId = user.memberId;
+        showMain();
+      } else {
+        if (saved) clearUser();
+        showLogin();
+      }
     } catch (_) { showLogin(); }
 
     clearInterval(pollTimer);

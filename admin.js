@@ -2,16 +2,8 @@
   "use strict";
 
   const DEFAULT_ROOM = "0413c5fa843b26816ceb6276";
-  const LS_ADMIN = "giftx-admin-v1";
-  const LS_COUNTRY = "giftx-country-v1";
-
-  const COUNTRIES = [
-    { id: "HK", flag: "🇭🇰", name: "Hong Kong", dial: "+852" },
-    { id: "CA", flag: "🇨🇦", name: "Canada", dial: "+1" },
-    { id: "US", flag: "🇺🇸", name: "United States", dial: "+1" },
-    { id: "FR", flag: "🇫🇷", name: "France", dial: "+33" },
-    { id: "GB", flag: "🇬🇧", name: "United Kingdom", dial: "+44" }
-  ];
+  const LS_ADMIN = "giftx-admin-v3";
+  const LS_USER = "giftx-user-v3";
 
   const $ = (s) => document.querySelector(s);
 
@@ -42,37 +34,29 @@
     return prefix + "-" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
   }
 
-  function countryById(id) { return COUNTRIES.find((c) => c.id === id) || COUNTRIES[0]; }
-
-  function fillCountrySelect(sel) {
-    sel.innerHTML = COUNTRIES.map((c) =>
-      `<option value="${c.id}">${c.flag} ${c.name} (${c.dial})</option>`
-    ).join("");
-    const saved = localStorage.getItem(LS_COUNTRY) || "HK";
-    sel.value = COUNTRIES.some((c) => c.id === saved) ? saved : "HK";
+  function makeToken() {
+    const a = new Uint8Array(18);
+    crypto.getRandomValues(a);
+    return btoa(String.fromCharCode(...a)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
   }
 
-  function bindCountry(sel, dialEl) {
-    const sync = () => {
-      dialEl.textContent = countryById(sel.value).dial;
-      localStorage.setItem(LS_COUNTRY, sel.value);
-    };
-    sel.addEventListener("change", sync);
-    sync();
-  }
-
-  function toE164(countryId, national) {
-    const c = countryById(countryId);
-    let n = String(national || "").replace(/[^\d]/g, "");
-    if (c.dial === "+1" && n.length === 11 && n.startsWith("1")) n = n.slice(1);
-    if (c.dial === "+852" && n.startsWith("852")) n = n.slice(3);
-    if ((c.dial === "+33" || c.dial === "+44") && n.startsWith("0")) n = n.slice(1);
-    return c.dial + n;
+  function firstName(name) {
+    return String(name || "").trim().replace(/\s+Cheung\s*$/i, "").trim();
   }
 
   function escapeHtml(s) {
     return String(s == null ? "" : s)
       .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
+  function personalUrl(token) {
+    const u = new URL(location.href);
+    u.pathname = u.pathname.replace(/admin\.html$/, "index.html");
+    u.search = "";
+    u.hash = "";
+    u.searchParams.set("room", ROOM);
+    u.searchParams.set("login", token);
+    return u.toString();
   }
 
   async function getState() {
@@ -87,144 +71,204 @@
   }
 
   function ensureShape(raw) {
-    const seed = window.GIFT_SEED || { members: [], items: [] };
-    const s = raw && typeof raw === "object" ? raw : {};
+    const seed = window.GIFT_SEED;
+    const s = raw && typeof raw === "object" ? structuredClone(raw) : {};
     if (!Array.isArray(s.members)) s.members = [];
     if (!Array.isArray(s.items)) s.items = [];
-    s.version = 3;
+    s.version = 4;
     s.seeded = true;
-    if (!("admin" in s)) s.admin = null;
-    // merge seed items/photos without wiping claims
+
+    for (const m of s.members) {
+      m.name = firstName(m.name);
+      delete m.phone;
+      delete m.countryId;
+      delete m.placeholder;
+      if (!m.loginToken) m.loginToken = makeToken();
+      if (!("code" in m)) m.code = m.code || null;
+      if (!("isJoint" in m)) m.isJoint = !!m.isJoint;
+      if (!("jointOwnerIds" in m)) m.jointOwnerIds = m.jointOwnerIds || null;
+    }
+
+    for (const sm of seed.members) {
+      let m = s.members.find((x) => firstName(x.name).toLowerCase() === sm.name.toLowerCase());
+      if (!m && (sm.id === "m-jeanluc" || sm.id === "m-william")) m = s.members.find((x) => x.id === sm.id);
+      if (!m) s.members.push({ ...sm });
+      else {
+        m.name = sm.name;
+        if (["m-jeanluc", "m-william", "m-parents", "m-francky"].includes(sm.id) &&
+            (!m.id || String(m.id).startsWith("m-lr") || m.id === sm.id || sm.id !== "m-francky")) {
+          // Keep existing Francky id if already set from live data; otherwise adopt seed ids for known people
+          if (sm.id !== "m-francky") m.id = sm.id;
+        }
+        if (!m.loginToken) m.loginToken = sm.loginToken;
+        if (sm.isJoint) { m.isJoint = true; m.jointOwnerIds = [...sm.jointOwnerIds]; }
+        if (sm.isAdmin) m.isAdmin = true;
+      }
+    }
+
+    // Prefer stable seed tokens for known people ONLY when missing
+    for (const sm of seed.members) {
+      const m = s.members.find((x) => firstName(x.name).toLowerCase() === sm.name.toLowerCase());
+      if (m && !m.loginToken) m.loginToken = sm.loginToken;
+    }
+
+    // Admin
+    let adm = null;
+    if (s.admin && s.admin.memberId) adm = s.members.find((m) => m.id === s.admin.memberId);
+    if (!adm && s.admin && s.admin.name) adm = s.members.find((m) => firstName(m.name) === firstName(s.admin.name));
+    if (!adm) adm = s.members.find((m) => m.isAdmin) || s.members.find((m) => m.name === "Francky");
+    if (adm) {
+      adm.isAdmin = true;
+      s.admin = { memberId: adm.id, name: adm.name, setupAt: (s.admin && s.admin.setupAt) || Date.now() };
+      // Keep Francky's existing code if present
+    } else {
+      s.admin = null;
+    }
+
+    // Items cleanup
     const byId = new Map(s.items.map((i) => [i.id, i]));
+    for (const it of s.items) {
+      delete it.ownerPhone;
+      delete it.claimedByPhone;
+      it.ownerName = firstName(it.ownerName);
+      if (/jean-?luc/i.test(it.ownerName) || it.ownerId === "m-jeanluc") {
+        it.ownerId = "m-jeanluc";
+        it.ownerName = "Jean-Luc";
+      }
+      if (!Array.isArray(it.sharers)) it.sharers = [];
+      it.sharers = it.sharers.map((sh) => ({ name: firstName(sh.name), memberId: sh.memberId || null }));
+      if (it.claimedBy) it.claimedBy = firstName(it.claimedBy);
+      if (!("claimedById" in it)) it.claimedById = null;
+      if (it.claimedBy && !it.claimedById) {
+        const cm = s.members.find((m) => m.name.toLowerCase() === it.claimedBy.toLowerCase());
+        if (cm) it.claimedById = cm.id;
+      }
+    }
     for (const it of seed.items) {
       if (!byId.has(it.id)) {
         s.items.push({
-          id: it.id, ownerId: it.ownerId, ownerName: it.ownerName,
-          ownerPhone: (seed.members.find((m) => m.id === it.ownerId) || {}).phone || "",
-          name: it.name, notes: it.notes || "", link: it.link || "", photo: it.photo || null,
-          private: false, claimedBy: null, claimedByPhone: null, claimedAt: null, sharers: [],
+          ...it, claimedBy: null, claimedById: null, claimedAt: null, sharers: [],
           createdAt: Date.now(), updatedAt: Date.now()
         });
       } else {
         const cur = byId.get(it.id);
         if (!cur.photo && it.photo) cur.photo = it.photo;
-        if (!Array.isArray(cur.sharers)) cur.sharers = [];
-      }
-    }
-    for (const m of seed.members) {
-      if (!s.members.some((x) => x.id === m.id || x.phone === m.phone)) {
-        s.members.push({ id: m.id, name: m.name, phone: m.phone, code: null, placeholder: true });
+        cur.ownerId = it.ownerId;
+        cur.ownerName = it.ownerName;
       }
     }
     return s;
   }
 
   function needsSetup() {
-    return !state.admin || !state.admin.phone;
+    return !state.admin || !state.admin.memberId;
   }
 
   function showGate() {
     $("#admin-gate").hidden = false;
     $("#admin-main").hidden = true;
+    $("#btn-admin-logout").hidden = true;
     const setup = needsSetup();
     $("#setup-block").hidden = !setup;
-    $("#admin-name-field").hidden = !setup;
     $("#gate-title").textContent = setup ? "First-time admin setup" : "Admin login";
     $("#gate-hint").textContent = setup
-      ? "Set Francky’s phone and a login code. Admin stays locked to this phone."
-      : "Enter the admin phone and login code.";
+      ? "Set admin name (Francky) and a login code."
+      : "Enter Francky’s name and login code, or open Francky’s personal login link then visit Admin.";
     $("#btn-admin-enter").textContent = setup ? "Create admin access" : "Enter admin";
   }
 
   function showMain() {
     $("#admin-gate").hidden = true;
     $("#admin-main").hidden = false;
-    $("#admin-who").textContent = `${adminSession.name} · ${adminSession.phone}`;
+    $("#btn-admin-logout").hidden = false;
     $("#back-app").href = `index.html?room=${encodeURIComponent(ROOM)}`;
     renderMembers();
   }
 
   function renderMembers() {
-    const real = state.members.filter((m) => m.code && !m.placeholder && !String(m.phone).includes("-seed-"));
     const box = $("#member-table");
-    if (!real.length) {
-      box.innerHTML = `<div class="empty">No login members yet. Add phones above.</div>`;
-      return;
-    }
-    box.innerHTML = real.map((m) => {
-      const isAdm = state.admin && state.admin.phone === m.phone;
+    const list = [...state.members].sort((a, b) => a.name.localeCompare(b.name));
+    box.innerHTML = list.map((m) => {
+      const isAdm = state.admin && state.admin.memberId === m.id;
+      const url = personalUrl(m.loginToken);
+      const note = m.isJoint ? "Joint list for Angeline & Vincent" : (m.code ? `Backup code: ${m.code}` : "Personal link sign-in");
       return `<article class="item" data-id="${escapeHtml(m.id)}">
         <div class="item-top">
           <h3>${escapeHtml(m.name)}${isAdm ? " · admin" : ""}</h3>
-          <span class="badge open">${escapeHtml(m.phone)}</span>
         </div>
-        <p class="notes">Login code: <strong>${escapeHtml(m.code)}</strong></p>
+        <p class="notes">${escapeHtml(note)}</p>
+        <div class="link-box">${escapeHtml(url)}</div>
         <div class="actions">
+          <button type="button" class="btn primary small" data-act="copy" data-url="${escapeHtml(url)}" data-name="${escapeHtml(m.name)}">Copy WhatsApp link</button>
           <button type="button" class="btn ghost small" data-act="edit">Edit</button>
-          ${isAdm ? "" : `<button type="button" class="btn danger small" data-act="remove">Remove</button>`}
+          ${isAdm || m.isJoint || m.id === "m-jeanluc" || m.id === "m-william" ? "" : `<button type="button" class="btn danger small" data-act="remove">Remove</button>`}
         </div>
       </article>`;
     }).join("");
   }
 
   async function onEnter() {
-    const countryId = $("#admin-country").value;
-    const phone = toE164(countryId, $("#admin-phone").value);
+    const name = firstName($("#admin-name").value) || "Francky";
     const code = ($("#admin-code").value || "").trim();
-    const name = ($("#admin-name").value || "Francky").trim() || "Francky";
-    if (phone.replace(/\D/g, "").length < 8) { toast("Enter a full phone number"); return; }
     if (!code) { toast("Enter a login code"); return; }
 
     if (needsSetup()) {
-      // create admin
-      let m = state.members.find((x) => x.phone === phone);
+      let m = state.members.find((x) => firstName(x.name).toLowerCase() === name.toLowerCase());
       if (!m) {
-        m = { id: uid("m"), phone, name, code, placeholder: false, countryId };
+        m = { id: uid("m"), name, loginToken: makeToken(), code, isAdmin: true };
         state.members.push(m);
       } else {
-        m.name = name; m.code = code; m.placeholder = false; m.countryId = countryId;
+        m.name = name; m.code = code; m.isAdmin = true;
+        if (!m.loginToken) m.loginToken = makeToken();
       }
-      state.admin = { phone, name, memberId: m.id, setupAt: Date.now() };
+      state.admin = { memberId: m.id, name: m.name, setupAt: Date.now() };
       await putState(state);
-      adminSession = { phone, name, memberId: m.id };
+      adminSession = { memberId: m.id, name: m.name, loginToken: m.loginToken };
       localStorage.setItem(LS_ADMIN + ":" + ROOM, JSON.stringify(adminSession));
+      // also sync main app session
+      localStorage.setItem(LS_USER + ":" + ROOM, JSON.stringify(adminSession));
       toast("Admin ready");
       showMain();
       return;
     }
 
-    if (state.admin.phone !== phone) { toast("Not the admin phone for this room"); return; }
-    const m = state.members.find((x) => x.phone === phone);
-    if (!m || String(m.code) !== code) { toast("Wrong admin login code"); return; }
-    adminSession = { phone, name: m.name, memberId: m.id };
+    const adm = state.members.find((m) => m.id === state.admin.memberId);
+    if (!adm || firstName(adm.name).toLowerCase() !== name.toLowerCase()) {
+      toast("Not the admin name for this room");
+      return;
+    }
+    if (!adm.code || String(adm.code) !== code) {
+      toast("Wrong admin login code");
+      return;
+    }
+    adminSession = { memberId: adm.id, name: adm.name, loginToken: adm.loginToken };
     localStorage.setItem(LS_ADMIN + ":" + ROOM, JSON.stringify(adminSession));
+    localStorage.setItem(LS_USER + ":" + ROOM, JSON.stringify(adminSession));
     showMain();
   }
 
   async function saveMember() {
-    const countryId = $("#mem-country").value;
-    const phone = toE164(countryId, $("#mem-phone").value);
-    const name = ($("#mem-name").value || "").trim();
-    const code = ($("#mem-code").value || "").trim();
+    const name = firstName($("#mem-name").value);
+    const code = ($("#mem-code").value || "").trim() || null;
     const editId = $("#edit-member-id").value;
-    if (phone.replace(/\D/g, "").length < 8) { toast("Enter a full phone number"); return; }
-    if (!name) { toast("Enter a display name"); return; }
-    if (!code) { toast("Enter a login code"); return; }
+    if (!name) { toast("Enter a first name"); return; }
 
-    // refresh
     state = ensureShape(await getState());
-    if (!state.admin || state.admin.phone !== adminSession.phone) { toast("Admin session expired"); showGate(); return; }
+    if (!state.admin || state.admin.memberId !== adminSession.memberId) {
+      toast("Admin session expired"); showGate(); return;
+    }
 
     let m = editId ? state.members.find((x) => x.id === editId) : null;
-    if (!m) m = state.members.find((x) => x.phone === phone);
+    if (!m) m = state.members.find((x) => x.name.toLowerCase() === name.toLowerCase());
     if (!m) {
-      m = { id: uid("m"), phone, name, code, placeholder: false, countryId };
+      m = { id: uid("m"), name, loginToken: makeToken(), code, isAdmin: false, isJoint: false, jointOwnerIds: null };
       state.members.push(m);
     } else {
-      // prevent stealing admin phone onto another row incorrectly
-      m.phone = phone; m.name = name; m.code = code; m.placeholder = false; m.countryId = countryId;
+      m.name = name;
+      m.code = code;
+      if (!m.loginToken) m.loginToken = makeToken();
     }
-    if (state.admin.phone === phone) state.admin.name = name;
+    if (state.admin.memberId === m.id) state.admin.name = m.name;
     await putState(state);
     resetForm();
     renderMembers();
@@ -233,7 +277,6 @@
 
   function resetForm() {
     $("#edit-member-id").value = "";
-    $("#mem-phone").value = "";
     $("#mem-name").value = "";
     $("#mem-code").value = "";
   }
@@ -242,7 +285,8 @@
     state = ensureShape(await getState());
     const m = state.members.find((x) => x.id === id);
     if (!m) return;
-    if (state.admin && state.admin.phone === m.phone) { toast("Can’t remove the admin"); return; }
+    if (state.admin && state.admin.memberId === m.id) { toast("Can’t remove the admin"); return; }
+    if (m.isJoint || m.id === "m-jeanluc" || m.id === "m-william") { toast("Keep this family list person"); return; }
     if (!confirm(`Remove ${m.name}?`)) return;
     state.members = state.members.filter((x) => x.id !== id);
     await putState(state);
@@ -251,12 +295,7 @@
   }
 
   async function boot() {
-    fillCountrySelect($("#admin-country"));
-    fillCountrySelect($("#mem-country"));
-    bindCountry($("#admin-country"), $("#admin-dial"));
-    bindCountry($("#mem-country"), $("#mem-dial"));
     $("#back-app").href = `index.html?room=${encodeURIComponent(ROOM)}`;
-
     $("#btn-admin-enter").addEventListener("click", onEnter);
     $("#btn-save-member").addEventListener("click", saveMember);
     $("#btn-reset-member").addEventListener("click", resetForm);
@@ -265,10 +304,19 @@
       adminSession = null;
       showGate();
     });
-    $("#member-table").addEventListener("click", (e) => {
+    $("#member-table").addEventListener("click", async (e) => {
       const btn = e.target.closest("[data-act]");
       if (!btn) return;
-      const id = btn.closest("[data-id]")?.dataset.id;
+      const card = btn.closest("[data-id]");
+      const id = card && card.dataset.id;
+      if (btn.dataset.act === "copy") {
+        const url = btn.dataset.url;
+        const name = btn.dataset.name;
+        const text = `${name}'s gift list login:\n${url}`;
+        try { await navigator.clipboard.writeText(text); toast("Copied for WhatsApp"); }
+        catch (_) { prompt("Copy this:", text); }
+        return;
+      }
       if (!id) return;
       if (btn.dataset.act === "remove") removeMember(id);
       if (btn.dataset.act === "edit") {
@@ -277,35 +325,58 @@
         $("#edit-member-id").value = m.id;
         $("#mem-name").value = m.name;
         $("#mem-code").value = m.code || "";
-        // try parse country from phone
-        let cid = m.countryId || "HK";
-        if (m.phone.startsWith("+1")) cid = m.countryId === "US" ? "US" : "CA";
-        if (m.phone.startsWith("+852")) cid = "HK";
-        if (m.phone.startsWith("+33")) cid = "FR";
-        if (m.phone.startsWith("+44")) cid = "GB";
-        $("#mem-country").value = cid;
-        $("#mem-country").dispatchEvent(new Event("change"));
-        const dial = countryById(cid).dial;
-        $("#mem-phone").value = m.phone.startsWith(dial) ? m.phone.slice(dial.length) : m.phone.replace(/^\+\d+/, "");
       }
     });
 
     try {
       state = ensureShape(await getState());
-      await putState(state); // persist photo migration
-    } catch (e) {
+      await putState(state);
+    } catch (_) {
       toast("Could not load room data");
       state = ensureShape({});
     }
 
+    // If main-app session is admin, allow admin page
     try {
-      const saved = JSON.parse(localStorage.getItem(LS_ADMIN + ":" + ROOM) || "null");
-      if (saved && state.admin && saved.phone === state.admin.phone) {
-        adminSession = saved;
+      const mainUser = JSON.parse(localStorage.getItem(LS_USER + ":" + ROOM) || "null");
+      if (mainUser && state.admin && mainUser.memberId === state.admin.memberId &&
+          mainUser.loginToken && state.members.find((m) => m.id === mainUser.memberId)?.loginToken === mainUser.loginToken) {
+        adminSession = mainUser;
+        localStorage.setItem(LS_ADMIN + ":" + ROOM, JSON.stringify(adminSession));
         showMain();
         return;
       }
     } catch (_) {}
+
+    try {
+      const saved = JSON.parse(localStorage.getItem(LS_ADMIN + ":" + ROOM) || "null");
+      if (saved && state.admin && saved.memberId === state.admin.memberId) {
+        const m = state.members.find((x) => x.id === saved.memberId);
+        if (m && m.loginToken === saved.loginToken) {
+          adminSession = { memberId: m.id, name: m.name, loginToken: m.loginToken };
+          showMain();
+          return;
+        }
+      }
+    } catch (_) {}
+
+    // Magic link on admin page? redirect pattern via index login then admin — also accept ?login=
+    const loginTok = new URLSearchParams(location.search).get("login");
+    if (loginTok) {
+      const m = state.members.find((x) => x.loginToken === loginTok);
+      if (m && state.admin && m.id === state.admin.memberId) {
+        adminSession = { memberId: m.id, name: m.name, loginToken: m.loginToken };
+        localStorage.setItem(LS_ADMIN + ":" + ROOM, JSON.stringify(adminSession));
+        localStorage.setItem(LS_USER + ":" + ROOM, JSON.stringify(adminSession));
+        const u = new URL(location.href);
+        u.searchParams.delete("login");
+        u.searchParams.set("room", ROOM);
+        history.replaceState(null, "", u.pathname + "?" + u.searchParams.toString());
+        showMain();
+        return;
+      }
+    }
+
     showGate();
   }
 

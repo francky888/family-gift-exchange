@@ -3,62 +3,45 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#8b1e2d" />
-  <title>Admin · Family Gift Exchange</title>
+  <meta name="theme-color" content="#7a1c28" />
+  <title>Admin · Gift Exchange</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <div id="app">
-    <header class="top">
-      <div class="brand">
-        <span class="tree" aria-hidden="true">🎄</span>
-        <div>
-          <h1>Room admin</h1>
-          <p class="sub">Add family phones, names & login codes</p>
+    <header class="topbar">
+      <div class="topbar-brand">
+        <span class="topbar-mark" aria-hidden="true">🎁</span>
+        <div class="topbar-text">
+          <p class="topbar-kicker">Room admin</p>
+          <h1>Family members</h1>
         </div>
       </div>
-      <a class="btn ghost small" id="back-app" href="index.html">← Gift lists</a>
+      <div class="topbar-actions">
+        <a class="chip" id="back-app" href="index.html">Lists</a>
+        <button type="button" id="btn-admin-logout" class="chip chip-muted" hidden>Sign out</button>
+      </div>
     </header>
 
     <section id="admin-gate" class="card">
       <h2 id="gate-title">Admin access</h2>
-      <p class="hint" id="gate-hint">Sign in with the room admin phone and login code.</p>
+      <p class="hint" id="gate-hint">Sign in as Francky with your personal link, or name + login code.</p>
       <div id="setup-block" hidden>
-        <p class="hint">First-time setup: choose Francky’s phone and a login code. This locks admin to that phone.</p>
+        <p class="hint">First-time setup: set the admin name (Francky) and a login code. Admin stays locked to that person.</p>
       </div>
-      <label class="field"><span>Country</span><select id="admin-country" class="country-select"></select></label>
-      <label class="field"><span>Phone</span>
-        <div class="phone-row"><span id="admin-dial" class="dial-badge">+852</span>
-          <input id="admin-phone" type="tel" inputmode="tel" maxlength="16" placeholder="Mobile number" />
-        </div>
-      </label>
-      <label class="field" id="admin-name-field" hidden><span>Display name</span>
-        <input id="admin-name" maxlength="40" placeholder="Francky" value="Francky" />
-      </label>
-      <label class="field"><span>Login code</span>
-        <input id="admin-code" type="text" maxlength="32" placeholder="Choose or enter code" />
-      </label>
+      <label class="field"><span>Name</span><input id="admin-name" maxlength="40" placeholder="Francky" value="Francky" /></label>
+      <label class="field"><span>Login code</span><input id="admin-code" type="text" maxlength="32" placeholder="Your login code" /></label>
       <button type="button" id="btn-admin-enter" class="btn primary">Continue</button>
-      <p class="privacy">Codes are stored in the shared family room data. Fine for a family gate — not bank security.</p>
+      <p class="privacy">Prefer opening your personal WhatsApp login link — it signs you into admin when you are the room admin.</p>
     </section>
 
     <section id="admin-main" hidden>
-      <div class="card thin whoami">
-        <div><span class="muted">Admin</span> <strong id="admin-who"></strong></div>
-        <button type="button" id="btn-admin-logout" class="btn ghost small">Lock</button>
-      </div>
-
       <div class="card">
         <h2>Add / update member</h2>
+        <p class="hint">First name only. Each person gets a personal login link you can paste into WhatsApp.</p>
         <input type="hidden" id="edit-member-id" />
-        <label class="field"><span>Country</span><select id="mem-country" class="country-select"></select></label>
-        <label class="field"><span>Phone</span>
-          <div class="phone-row"><span id="mem-dial" class="dial-badge">+852</span>
-            <input id="mem-phone" type="tel" inputmode="tel" maxlength="16" />
-          </div>
-        </label>
-        <label class="field"><span>Display name</span><input id="mem-name" maxlength="40" placeholder="e.g. Nicole" /></label>
-        <label class="field"><span>Login code</span><input id="mem-code" maxlength="32" placeholder="Family code" /></label>
+        <label class="field"><span>Name</span><input id="mem-name" maxlength="40" placeholder="e.g. Nicole" /></label>
+        <label class="field"><span>Login code <span class="muted">(optional backup)</span></span><input id="mem-code" maxlength="32" placeholder="Optional code" /></label>
         <div class="row">
           <button type="button" id="btn-save-member" class="btn primary">Save member</button>
           <button type="button" id="btn-reset-member" class="btn ghost">Clear</button>
@@ -66,7 +49,7 @@
       </div>
 
       <div class="card" style="margin-top:12px">
-        <h2>Registered members</h2>
+        <h2>People & WhatsApp links</h2>
         <div id="member-table" class="items"></div>
       </div>
     </section>
