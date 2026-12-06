@@ -221,6 +221,15 @@
       }
     }
 
+    // Jean-Luc gift photos and the broken Lululemon pants URL were removed on purpose.
+    // Always strip them after seed merge so a stale client cannot write them back.
+    for (const id of ["jl-1", "jl-2", "jl-3"]) {
+      const cur = byId.get(id);
+      if (!cur) continue;
+      cur.photo = null;
+      if (id === "jl-2") cur.link = "";
+    }
+
     // Ensure Francky seed token if admin member still has old random and we want reportable links —
     // DO NOT rotate existing tokens. Only fill missing.
     for (const sm of seed.members) {
@@ -323,7 +332,16 @@
     else state = buildSeedState();
     state = migrateState(state);
     saveLocal();
-    try { await putRemote(state); } catch (_) {}
+    const fingerprint = (s) => {
+      if (!s) return "";
+      const copy = structuredClone(s);
+      delete copy.updatedAt;
+      return JSON.stringify(copy);
+    };
+    if (!remote || fingerprint(state) !== fingerprint(remote)) {
+      state.updatedAt = Date.now();
+      try { await putRemote(state); } catch (_) {}
+    }
     await fetchAvatars();
   }
 

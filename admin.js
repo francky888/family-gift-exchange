@@ -248,10 +248,21 @@
       } else {
         const cur = byId.get(it.id);
         if (!cur.photo && it.photo) cur.photo = it.photo;
+        if (!cur.link && it.link) cur.link = it.link;
         cur.ownerId = it.ownerId;
         cur.ownerName = it.ownerName;
       }
     }
+
+    // Jean-Luc gift photos and the broken Lululemon pants URL were removed on purpose.
+    // Always strip them after seed merge so a stale client cannot write them back.
+    for (const id of ["jl-1", "jl-2", "jl-3"]) {
+      const cur = byId.get(id);
+      if (!cur) continue;
+      cur.photo = null;
+      if (id === "jl-2") cur.link = "";
+    }
+
     return s;
   }
 
@@ -464,8 +475,15 @@
     });
 
     try {
-      state = ensureShape(await getState());
-      await putState(state);
+      const remote = await getState();
+      state = ensureShape(remote);
+      const fingerprint = (s) => {
+        if (!s) return "";
+        const copy = structuredClone(s);
+        delete copy.updatedAt;
+        return JSON.stringify(copy);
+      };
+      if (fingerprint(state) !== fingerprint(remote)) await putState(state);
       await fetchAvatars();
     } catch (_) {
       toast("Could not load room data");
