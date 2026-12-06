@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#8b1e2d" />
+  <title>Family Gift Exchange</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app">
+    <header class="top">
+      <div class="brand">
+        <span class="tree" aria-hidden="true">🎄</span>
+        <div>
+          <h1>Family Gift Exchange</h1>
+          <p class="sub">Cheung family · keep gifts a surprise</p>
+        </div>
+      </div>
+      <button type="button" id="btn-share" class="btn ghost" hidden>Copy share link</button>
+    </header>
+
+    <!-- Screen 1: phone login -->
+    <section id="screen-login" class="card">
+      <h2>Sign in with your phone</h2>
+      <p class="hint">Enter your mobile number to join. No SMS code for now — we’ll lock numbers later. Same shared link for the whole family.</p>
+      <label class="field">
+        <span>Phone number</span>
+        <input id="input-phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+852 … / +1 …" maxlength="24" />
+      </label>
+      <label class="field">
+        <span>Display name</span>
+        <input id="input-name" type="text" maxlength="40" autocomplete="name" placeholder="e.g. Francky, Nicole, Jean-Luc…" />
+      </label>
+      <button type="button" id="btn-login" class="btn primary">Continue</button>
+      <p class="privacy">Simple shared family page — anyone with the link can open it. Not a locked account. Private wishes stay hidden from others.</p>
+    </section>
+
+    <!-- Screens 2 & 3 -->
+    <section id="screen-main" hidden>
+      <div class="whoami card thin">
+        <div>
+          <span class="muted">Signed in as</span>
+          <strong id="display-name"></strong>
+          <div class="phone-line muted" id="display-phone"></div>
+        </div>
+        <button type="button" id="btn-logout" class="btn ghost small">Switch</button>
+      </div>
+
+      <nav class="tabs" role="tablist">
+        <button type="button" class="tab active" data-tab="mine" role="tab" aria-selected="true">My list</button>
+        <button type="button" class="tab" data-tab="family" role="tab" aria-selected="false">Everyone</button>
+      </nav>
+
+      <section id="panel-mine" class="panel">
+        <div class="card">
+          <h2>My wish list</h2>
+          <p class="hint">Add public or private wishes. You always see your own private items. You won’t see who claimed your gifts.</p>
+          <form id="form-add" class="add-form">
+            <label class="field">
+              <span>Gift idea <em>*</em></span>
+              <input id="item-name" required maxlength="160" placeholder="Add your first wish" />
+            </label>
+            <label class="field">
+              <span>Notes (size, colour…)</span>
+              <input id="item-notes" maxlength="240" placeholder="Optional" />
+            </label>
+            <label class="field">
+              <span>Link</span>
+              <input id="item-link" type="url" maxlength="500" placeholder="https://…" />
+            </label>
+            <label class="field">
+              <span>Photo (optional, compressed on your phone)</span>
+              <input id="item-photo" type="file" accept="image/*" />
+            </label>
+            <div id="photo-preview-wrap" class="photo-preview" hidden>
+              <img id="photo-preview" alt="Preview" />
+              <button type="button" id="btn-clear-photo" class="btn ghost small">Remove photo</button>
+            </div>
+            <label class="check">
+              <input type="checkbox" id="item-private" />
+              <span>Private — others only see “1 private item”, not the details</span>
+            </label>
+            <button type="submit" class="btn primary">Add to my list</button>
+          </form>
+          <div id="my-items" class="items"></div>
+        </div>
+      </section>
+
+      <section id="panel-family" class="panel" hidden>
+        <div id="family-lists" class="family"></div>
+      </section>
+
+      <p id="sync-status" class="sync" aria-live="polite">Ready</p>
+    </section>
+  </div>
+
+  <dialog id="edit-dialog">
+    <form method="dialog" id="form-edit" class="card dialog-card">
+      <h2>Edit wish</h2>
+      <input type="hidden" id="edit-id" />
+      <label class="field">
+        <span>Gift idea <em>*</em></span>
+        <input id="edit-name" required maxlength="160" />
+      </label>
+      <label class="field">
+        <span>Notes</span>
+        <input id="edit-notes" maxlength="240" />
+      </label>
+      <label class="field">
+        <span>Link</span>
+        <input id="edit-link" type="url" maxlength="500" />
+      </label>
+      <label class="field">
+        <span>Replace photo</span>
+        <input id="edit-photo" type="file" accept="image/*" />
+      </label>
+      <label class="check">
+        <input type="checkbox" id="edit-clear-photo" />
+        <span>Remove existing photo</span>
+      </label>
+      <label class="check">
+        <input type="checkbox" id="edit-private" />
+        <span>Private item</span>
+      </label>
+      <div class="row">
+        <button type="submit" class="btn primary">Save</button>
+        <button type="button" id="btn-edit-cancel" class="btn ghost">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="seed.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
