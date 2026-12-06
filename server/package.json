@@ -1,0 +1,10 @@
+{
+  "name": "family-gift-exchange",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Cheung family Christmas gift exchange — Zo-hosted shared list",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  }
+}

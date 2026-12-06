@@ -2,7 +2,8 @@
   "use strict";
 
   const DEFAULT_ROOM = "0413c5fa843b26816ceb6276";
-  const POLL_MS = 2000;
+  // Near-real-time without MantleDB's 10k/day cap. 15s is enough for family use.
+  const POLL_MS = 15000;
   const LS_USER = "giftx-user-v3";
   const LS_STATE = "giftx-state-v3";
   const LS_PERSON = "giftx-person-v1";
@@ -19,9 +20,19 @@
     return DEFAULT_ROOM;
   }
 
+  // Zo Computer hosts the shared list. Same-origin when served from Zo;
+  // GitHub Pages keeps working by pointing at the Zo API host.
+  function apiHost() {
+    if (typeof window !== "undefined" && window.GIFT_API_HOST != null) return String(window.GIFT_API_HOST);
+    const h = location.hostname || "";
+    if (h.endsWith("zocomputer.io") || h.endsWith("zo.computer") || h === "localhost" || h === "127.0.0.1") return "";
+    return "https://family-gift-francky.zocomputer.io";
+  }
+
   const ROOM = roomFromUrl();
-  const API = `https://mantledb.sh/v2/xmas-fc-${ROOM}/state`;
-  const AVATAR_API = `https://mantledb.sh/v2/xmas-fc-${ROOM}/avatars`;
+  const API_HOST = apiHost();
+  const API = `${API_HOST}/v2/xmas-fc-${ROOM}/state`;
+  const AVATAR_API = `${API_HOST}/v2/xmas-fc-${ROOM}/avatars`;
 
   let user = null;
   let state = null;
@@ -260,8 +271,12 @@
     try { return JSON.parse(localStorage.getItem(LS_STATE + ":" + ROOM) || "null"); } catch (_) { return null; }
   }
 
-  async function fetchRemote() {
-    const res = await fetch(API, { cache: "no-store" });
+  let lastStateEtag = null;
+  async function fetchRemote({ force = false } = {}) {
+    const headers = {};
+    if (!force && lastStateEtag) headers["If-None-Match"] = lastStateEtag;
+    const res = await fetch(API, { cache: "no-store", headers });
+    if (res.status === 304) return undefined; // unchanged
     if (res.status === 404) return null;
     if (res.status === 429) {
       const err = new Error("Server is busy — wait a moment and try again");
@@ -269,6 +284,8 @@
       throw err;
     }
     if (!res.ok) throw new Error("fetch " + res.status);
+    const et = res.headers.get("ETag");
+    if (et) lastStateEtag = et;
     return res.json();
   }
   async function putRemote(next) {
@@ -306,7 +323,7 @@
   }
 
   function avatarUrl(id) {
-    return `https://mantledb.sh/v2/xmas-fc-${ROOM}/ava/${encodeURIComponent(id)}`;
+    return `${API_HOST}/v2/xmas-fc-${ROOM}/ava/${encodeURIComponent(id)}`;
   }
 
   function readAvatarPayload(data) {
@@ -373,7 +390,7 @@
   }
 
   function itemPhotoUrl(id) {
-    return `https://mantledb.sh/v2/xmas-fc-${ROOM}/img/${encodeURIComponent(id)}`;
+    return `${API_HOST}/v2/xmas-fc-${ROOM}/img/${encodeURIComponent(id)}`;
   }
 
   function photoRefFor(id) {
@@ -601,7 +618,14 @@
     if (reason === "retry") setSync("Reconnecting…");
     try {
       const raw = await fetchRemote();
-      if (!raw) {
+      if (raw === undefined) {
+        // HTTP 304 — shared list unchanged
+        syncingNow = false;
+        pollBackoffMs = POLL_MS;
+        setSync("Up to date");
+        return true;
+      }
+      if (raw === null) {
         // Empty room (404). Do not invent a seed write here unless there is no state at all.
         syncingNow = false;
         pollBackoffMs = POLL_MS;
@@ -654,8 +678,14 @@
     let remote = null;
     let fetched = false;
     try {
-      remote = await fetchRemote();
-      fetched = true;
+      remote = await fetchRemote({ force: true });
+      if (remote === undefined) {
+        // 304 on first load is unexpected; treat as no payload
+        remote = null;
+        fetched = false;
+      } else {
+        fetched = true;
+      }
     } catch (err) {
       fetched = false;
       noteBusyOrOffline(err);
@@ -717,7 +747,7 @@
       try {
         // Never write unless we just read the shared list — a PUT after a failed GET
         // can overwrite someone else's newer items with this phone's stale copy.
-        const raw = await fetchRemote();
+        const raw = await fetchRemote({ force: true });
         if (!raw || !(raw.seeded || raw.members)) {
           throw new Error("Shared list is not reachable");
         }
@@ -728,7 +758,7 @@
         await putRemote(next);
         pendingPush = false;
         try {
-          const again = await fetchRemote();
+          const again = await fetchRemote({ force: true });
           state = again ? migrateState(mergeStates(migrateState(again), next)) : next;
         } catch (_) { state = next; }
         saveLocal();

@@ -16,9 +16,17 @@
     return DEFAULT_ROOM;
   }
 
+  function apiHost() {
+    if (typeof window !== "undefined" && window.GIFT_API_HOST != null) return String(window.GIFT_API_HOST);
+    const h = location.hostname || "";
+    if (h.endsWith("zocomputer.io") || h.endsWith("zo.computer") || h === "localhost" || h === "127.0.0.1") return "";
+    return "https://family-gift-francky.zocomputer.io";
+  }
+
   const ROOM = roomFromUrl();
-  const API = `https://mantledb.sh/v2/xmas-fc-${ROOM}/state`;
-  const AVATAR_API = `https://mantledb.sh/v2/xmas-fc-${ROOM}/avatars`;
+  const API_HOST = apiHost();
+  const API = `${API_HOST}/v2/xmas-fc-${ROOM}/state`;
+  const AVATAR_API = `${API_HOST}/v2/xmas-fc-${ROOM}/avatars`;
 
   let state = null;
   let adminSession = null;
@@ -75,7 +83,7 @@
   }
 
   function avatarUrl(id) {
-    return `https://mantledb.sh/v2/xmas-fc-${ROOM}/ava/${encodeURIComponent(id)}`;
+    return `${API_HOST}/v2/xmas-fc-${ROOM}/ava/${encodeURIComponent(id)}`;
   }
 
   function readAvatarPayload(data) {
