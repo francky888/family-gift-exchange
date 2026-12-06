@@ -53,11 +53,11 @@
       </div>
 
       <nav class="tabs" role="tablist">
-        <button type="button" class="tab active" data-tab="mine" role="tab" aria-selected="true">My lists</button>
-        <button type="button" class="tab" data-tab="family" role="tab" aria-selected="false">Everyone</button>
+        <button type="button" class="tab" data-tab="mine" role="tab" aria-selected="false">My lists</button>
+        <button type="button" class="tab active" data-tab="family" role="tab" aria-selected="true">Everyone</button>
       </nav>
 
-      <section id="panel-mine" class="panel">
+      <section id="panel-mine" class="panel" hidden>
         <div id="my-list-switcher" class="list-switcher" hidden></div>
         <div class="card">
           <h2 id="my-list-title">My wish list</h2>
@@ -78,7 +78,7 @@
         </div>
       </section>
 
-      <section id="panel-family" class="panel" hidden>
+      <section id="panel-family" class="panel">
         <div id="person-picker" class="person-scroller" role="listbox" aria-label="Family members"></div>
         <div id="person-list-view">
           <div id="person-list-body"></div>

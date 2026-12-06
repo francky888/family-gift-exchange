@@ -5,6 +5,7 @@
   const POLL_MS = 2000;
   const LS_USER = "giftx-user-v3";
   const LS_STATE = "giftx-state-v3";
+  const LS_PERSON = "giftx-person-v1";
 
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => Array.from(document.querySelectorAll(s));
@@ -595,11 +596,76 @@
     selectedPersonKey = defaultPersonKey();
   }
 
-  function renderPersonPicker() {
+  const lastHtml = new WeakMap();
+  function setHtmlIfChanged(el, html) {
+    if (!el) return false;
+    if (lastHtml.get(el) === html) return false;
+    el.innerHTML = html;
+    lastHtml.set(el, html);
+    return true;
+  }
+
+  function captureScroll() {
+    const scroller = $("#person-picker");
+    return {
+      x: window.scrollX,
+      y: window.scrollY,
+      scrollerLeft: scroller ? scroller.scrollLeft : 0
+    };
+  }
+
+  function restoreScroll(pos) {
+    if (!pos) return;
+    const apply = () => {
+      window.scrollTo(pos.x, pos.y);
+      const scroller = $("#person-picker");
+      if (scroller && typeof pos.scrollerLeft === "number") scroller.scrollLeft = pos.scrollerLeft;
+    };
+    apply();
+    requestAnimationFrame(apply);
+  }
+
+  // Horizontal only — scrollIntoView can yank the page back to the top
+  function revealSelectedAvatar() {
+    const scroller = $("#person-picker");
+    const child = scroller && scroller.querySelector(".avatar-btn.selected");
+    if (!scroller || !child) return;
+    const c = scroller.getBoundingClientRect();
+    const r = child.getBoundingClientRect();
+    if (r.left < c.left) scroller.scrollLeft -= (c.left - r.left + 12);
+    else if (r.right > c.right) scroller.scrollLeft += (r.right - c.right + 12);
+  }
+
+  function rememberPerson(key) {
+    selectedPersonKey = key;
+    try { localStorage.setItem(LS_PERSON + ":" + ROOM, key || ""); } catch (_) {}
+  }
+
+  function restoreRememberedPerson() {
+    try {
+      const saved = localStorage.getItem(LS_PERSON + ":" + ROOM);
+      if (!saved) return;
+      const groups = ownerGroups();
+      const owned = ownedListIds(user);
+      if (groups.some((g) => g.key === saved) && !owned.includes(saved)) selectedPersonKey = saved;
+    } catch (_) {}
+  }
+
+  function activateTab(tab) {
+    $$(".tab").forEach((b) => {
+      const on = b.dataset.tab === tab;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    $("#panel-mine").hidden = tab !== "mine";
+    $("#panel-family").hidden = tab !== "family";
+  }
+
+  function renderPersonPicker({ revealSelected } = {}) {
     ensurePersonSelected();
     const box = $("#person-picker");
     const groups = ownerGroups();
-    box.innerHTML = groups.map((g) => {
+    const html = groups.map((g) => {
       const mine = ownedListIds(user).includes(g.ownerId);
       const m = memberById(g.ownerId);
       const sel = g.key === selectedPersonKey;
@@ -608,22 +674,23 @@
         <span class="aname">${escapeHtml(g.ownerName)}${mine ? " · you" : ""}</span>
       </button>`;
     }).join("");
-    const selectedBtn = box.querySelector(".avatar-btn.selected");
-    if (selectedBtn && typeof selectedBtn.scrollIntoView === "function") {
-      selectedBtn.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
-    }
+    const sl = box ? box.scrollLeft : 0;
+    const changed = setHtmlIfChanged(box, html);
+    if (box) box.scrollLeft = sl;
+    if (revealSelected) revealSelectedAvatar();
+    return changed;
   }
 
   function renderPersonList(key) {
     const g = ownerGroups().find((x) => x.key === key);
     const body = $("#person-list-body");
-    if (!g) { body.innerHTML = `<div class="empty">Person not found.</div>`; return; }
+    if (!g) { setHtmlIfChanged(body, `<div class="empty">Person not found.</div>`); return; }
     const mine = ownedListIds(user).includes(g.ownerId);
     if (mine) {
-      body.innerHTML = `<article class="card person-card">
+      setHtmlIfChanged(body, `<article class="card person-card">
         <h2>${escapeHtml(g.ownerName)} <span class="muted">(your list)</span></h2>
         <p class="count">Open <strong>My lists</strong> to edit. Claim/share status stays hidden so gifts are a surprise.</p>
-      </article>`;
+      </article>`);
       return;
     }
     const publicItems = g.items.filter((i) => !i.private);
@@ -653,14 +720,14 @@
     }).join("");
     if (privateCount) html += `<div class="private-placeholder">${privateCount} private item${privateCount === 1 ? "" : "s"}</div>`;
     html += `</div></article>`;
-    body.innerHTML = html;
+    setHtmlIfChanged(body, html);
   }
 
-  function renderFamily() {
+  function renderFamily({ revealSelected } = {}) {
     ensurePersonSelected();
     const view = $("#person-list-view");
     if (view) view.hidden = false;
-    renderPersonPicker();
+    renderPersonPicker({ revealSelected: !!revealSelected });
     if (selectedPersonKey) renderPersonList(selectedPersonKey);
   }
 
@@ -668,27 +735,38 @@
     return !!(user && state.admin && state.admin.memberId === user.memberId);
   }
 
-  function render() {
+  function render({ preserveScroll, revealSelected } = {}) {
     if (!user || !state) return;
+    const pos = preserveScroll ? captureScroll() : null;
     $("#display-name").textContent = user.name;
     const ownFace = $("#own-avatar-face");
     if (ownFace) {
       const me = memberById(user.memberId);
       ownFace.className = avatarFaceClass(me, user.name);
-      ownFace.innerHTML = avatarInner(me, user.name);
+      const inner = avatarInner(me, user.name);
+      if (ownFace.innerHTML !== inner) ownFace.innerHTML = inner;
     }
     $("#btn-share-link").hidden = false;
     $("#btn-logout").hidden = false;
     $("#link-admin").hidden = !isAdminUser();
     $("#link-admin").href = `admin.html?room=${encodeURIComponent(ROOM)}`;
     renderMyItems();
-    renderFamily();
+    renderFamily({ revealSelected: !!revealSelected });
+    if (pos) restoreScroll(pos);
+  }
+
+  function openEveryone() {
+    restoreRememberedPerson();
+    const owned = ownedListIds(user);
+    if (!selectedPersonKey || owned.includes(selectedPersonKey)) selectedPersonKey = defaultPersonKey();
+    activateTab("family");
+    render({ revealSelected: true });
   }
 
   function showMain() {
     $("#screen-login").hidden = true;
     $("#screen-main").hidden = false;
-    render();
+    openEveryone();
   }
   function showLogin() {
     $("#screen-login").hidden = false;
@@ -893,15 +971,21 @@
     if (writing || !user) return;
     try {
       const remote = migrateState(await fetchRemote());
+      const avBefore = JSON.stringify((avatars && avatars.byId) || {});
       await fetchAvatars();
-      if (remote.updatedAt && state && remote.updatedAt !== state.updatedAt) {
+      const avChanged = JSON.stringify((avatars && avatars.byId) || {}) !== avBefore;
+      const stateChanged = !!(remote && remote.updatedAt && state && remote.updatedAt !== state.updatedAt);
+      if (stateChanged) {
         state = remote; saveLocal();
         const ok = validateSession(user);
         if (!ok) { clearUser(); showLogin(); toast("Signed out — member removed or link changed"); return; }
         user = ok;
-        render(); setSync("Updated just now");
+        render({ preserveScroll: true });
+        setSync("Updated just now");
+      } else if (avChanged) {
+        render({ preserveScroll: true });
+        setSync("Up to date");
       } else {
-        render();
         setSync("Up to date");
       }
     } catch (_) { setSync("Offline · showing this phone’s copy"); }
@@ -909,17 +993,13 @@
 
   async function boot() {
     $$(".tab").forEach((btn) => btn.addEventListener("click", () => {
-      $$(".tab").forEach((b) => {
-        b.classList.toggle("active", b === btn);
-        b.setAttribute("aria-selected", b === btn ? "true" : "false");
-      });
       const tab = btn.dataset.tab;
-      $("#panel-mine").hidden = tab !== "mine";
-      $("#panel-family").hidden = tab !== "family";
+      activateTab(tab);
       if (tab === "family") {
+        restoreRememberedPerson();
         const owned = ownedListIds(user);
         if (!selectedPersonKey || owned.includes(selectedPersonKey)) selectedPersonKey = defaultPersonKey();
-        renderFamily();
+        renderFamily({ revealSelected: true });
       }
     }));
 
@@ -981,8 +1061,18 @@
     $("#person-picker").addEventListener("click", (e) => {
       const btn = e.target.closest("[data-person]");
       if (!btn) return;
-      selectedPersonKey = btn.dataset.person;
-      renderFamily();
+      const next = btn.dataset.person;
+      const changed = next !== selectedPersonKey;
+      rememberPerson(next);
+      const pos = captureScroll();
+      renderFamily({ revealSelected: true });
+      if (changed) {
+        const scroller = $("#person-picker");
+        const top = scroller ? (scroller.getBoundingClientRect().top + window.scrollY - 8) : 0;
+        window.scrollTo(0, Math.max(0, top));
+      } else {
+        restoreScroll(pos);
+      }
     });
     $("#my-items").addEventListener("click", (e) => {
       const btn = e.target.closest("[data-act]");

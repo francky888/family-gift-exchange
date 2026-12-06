@@ -21,8 +21,8 @@ window.GIFT_SEED = {
   ],
   items: [
     { id: "jl-1", ownerId: "m-jeanluc", ownerName: "Jean-Luc", name: "Short-sleeve undershirts", notes: "Size Medium", link: "", photo: null, private: false },
-    { id: "jl-2", ownerId: "m-jeanluc", ownerName: "Jean-Luc", name: "Lululemon Business Casual classic-cut pants", notes: "Size 30 x 32L", link: "https://shop.lululemon.com/p/mens-trousers/ABC-Classic-Fit-Pant-Regular-Warpstreme?color=47118&sz=30x32", photo: "photos/jl-2.jpg", private: false },
-    { id: "jl-3", ownerId: "m-jeanluc", ownerName: "Jean-Luc", name: "G2000 shirts", notes: "", link: "", photo: "photos/jl-3.jpg", private: false },
+    { id: "jl-2", ownerId: "m-jeanluc", ownerName: "Jean-Luc", name: "Lululemon Business Casual classic-cut pants", notes: "Size 30 x 32L", link: "", photo: null, private: false },
+    { id: "jl-3", ownerId: "m-jeanluc", ownerName: "Jean-Luc", name: "G2000 shirts", notes: "", link: "", photo: null, private: false },
 
     { id: "w-1", ownerId: "m-william", ownerName: "William", name: "Socks", notes: "", link: "", photo: null, private: false },
     { id: "w-2", ownerId: "m-william", ownerName: "William", name: "Tea Set", notes: "", link: "", photo: null, private: false },
