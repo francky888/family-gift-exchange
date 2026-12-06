@@ -144,26 +144,10 @@
   }
 
   function compressAvatar(file) {
-    return new Promise((resolve, reject) => {
-      if (!file) return resolve(null);
-      if (file.size > 8 * 1024 * 1024) return reject(new Error("Photo too large (max 8MB)"));
-      const url = URL.createObjectURL(file);
-      const img = new Image();
-      img.onload = () => {
-        const side = 200;
-        const scale = Math.min(1, side / Math.max(img.width, img.height));
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.max(1, Math.round(img.width * scale));
-        canvas.height = Math.max(1, Math.round(img.height * scale));
-        canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-        URL.revokeObjectURL(url);
-        let q = 0.55, data = canvas.toDataURL("image/jpeg", q);
-        while (data.length > 12000 && q > 0.3) { q -= 0.08; data = canvas.toDataURL("image/jpeg", q); }
-        resolve(data);
-      };
-      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Could not read photo")); };
-      img.src = url;
-    });
+    if (!window.GiftPhoto || !window.GiftPhoto.compressForUpload) {
+      return Promise.reject(new Error("Photo resize is not available — refresh the page"));
+    }
+    return window.GiftPhoto.compressForUpload(file, "avatar");
   }
 
   function initials(name) {
@@ -449,9 +433,11 @@
       Array.from(document.querySelectorAll("#member-table [data-act=avatar]")).forEach((b) => { b.disabled = true; });
       const actBtn = card && card.querySelector("[data-act=avatar]");
       if (actBtn) actBtn.textContent = "Uploading…";
-      setUploadStatus($("#admin-upload-status"), true, "Uploading photo…");
+      setUploadStatus($("#admin-upload-status"), true, "Preparing photo…");
       try {
         const data = await compressAvatar(file);
+        if (data && face) face.innerHTML = `<img src="${data}" alt="" />`;
+        setUploadStatus($("#admin-upload-status"), true, "Uploading photo…");
         await fetchAvatars();
         const next = { byId: { ...(avatars.byId || {}), [id]: data }, updatedAt: Date.now() };
         await putAvatars(next);

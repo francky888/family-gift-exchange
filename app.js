@@ -398,8 +398,9 @@
     if (!id || !dataUrl) throw new Error("Missing photo");
     if (!isInlineDataPhoto(dataUrl)) throw new Error("Invalid photo data");
     // Keep under MantleDB's 64KB/entry cap (JSON wrapper + field names).
-    if (dataUrl.length > 55000) {
-      throw new Error("Photo is still too large after compression — try a clearer/closer shot or a smaller image");
+    const hardMax = (window.GiftPhoto && window.GiftPhoto.GIFT && window.GiftPhoto.GIFT.hardMaxChars) || 50000;
+    if (dataUrl.length > hardMax) {
+      throw new Error("That photo is still too large after resizing. Try a different photo or a smaller image.");
     }
     const res = await fetch(itemPhotoUrl(id), {
       method: "POST",
@@ -587,62 +588,18 @@
     catch (err) { throw err; }
   }
 
-  function compressImage(file, maxSide = 720, quality = 0.55) {
-    return new Promise((resolve, reject) => {
-      if (!file) return resolve(null);
-      if (file.size > 8 * 1024 * 1024) return reject(new Error("Photo too large (max 8MB)"));
-      const url = URL.createObjectURL(file);
-      const img = new Image();
-      img.onload = () => {
-        // Gift photos are stored in their own MantleDB entry (64KB cap), so stay under ~50KB.
-        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.max(1, Math.round(img.width * scale));
-        canvas.height = Math.max(1, Math.round(img.height * scale));
-        canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-        URL.revokeObjectURL(url);
-        let data = canvas.toDataURL("image/jpeg", quality);
-        let q = quality;
-        while (data.length > 50000 && q > 0.32) { q -= 0.07; data = canvas.toDataURL("image/jpeg", q); }
-        if (data.length > 55000) {
-          // Second pass: smaller side
-          const canvas2 = document.createElement("canvas");
-          const scale2 = Math.min(1, 480 / Math.max(img.width, img.height));
-          canvas2.width = Math.max(1, Math.round(img.width * scale2));
-          canvas2.height = Math.max(1, Math.round(img.height * scale2));
-          canvas2.getContext("2d").drawImage(img, 0, 0, canvas2.width, canvas2.height);
-          q = 0.5;
-          data = canvas2.toDataURL("image/jpeg", q);
-          while (data.length > 50000 && q > 0.28) { q -= 0.06; data = canvas2.toDataURL("image/jpeg", q); }
-        }
-        resolve(data);
-      };
-      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Could not read photo")); };
-      img.src = url;
-    });
+  function compressImage(file) {
+    if (!window.GiftPhoto || !window.GiftPhoto.compressForUpload) {
+      return Promise.reject(new Error("Photo resize is not available — refresh the page"));
+    }
+    return window.GiftPhoto.compressForUpload(file, "gift");
   }
 
   function compressAvatar(file) {
-    return compressImage(file, 240, 0.62).then((data) => {
-      if (!data) return data;
-      // further shrink for many small faces in one store
-      if (data.length <= 12000) return data;
-      return new Promise((resolve) => {
-        const img = new Image();
-        img.onload = () => {
-          const canvas = document.createElement("canvas");
-          const side = 200;
-          const scale = Math.min(1, side / Math.max(img.width, img.height));
-          canvas.width = Math.max(1, Math.round(img.width * scale));
-          canvas.height = Math.max(1, Math.round(img.height * scale));
-          canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-          let q = 0.55, out = canvas.toDataURL("image/jpeg", q);
-          while (out.length > 12000 && q > 0.3) { q -= 0.08; out = canvas.toDataURL("image/jpeg", q); }
-          resolve(out);
-        };
-        img.src = data;
-      });
-    });
+    if (!window.GiftPhoto || !window.GiftPhoto.compressForUpload) {
+      return Promise.reject(new Error("Photo resize is not available — refresh the page"));
+    }
+    return window.GiftPhoto.compressForUpload(file, "avatar");
   }
 
   function initials(name) {
@@ -1506,7 +1463,7 @@
         pendingEditPhotoJob = null;
       }
       let newPhotoData = pendingEditPhoto;
-      if (!newPhotoData && file) newPhotoData = await compressImage(file, 640, 0.52);
+      if (!newPhotoData && file) newPhotoData = await compressImage(file);
       let newPhotoRef = null;
       const clearPhoto = $("#edit-clear-photo").checked;
       if (newPhotoData) {
@@ -1605,7 +1562,7 @@
       if (!file) return;
       showLocalPreview(file, $("#photo-preview"), $("#photo-preview-wrap"));
       pendingPhoto = null;
-      pendingPhotoJob = compressImage(file, 640, 0.52).then((data) => {
+      pendingPhotoJob = compressImage(file).then((data) => {
         pendingPhoto = data;
         if (data) $("#photo-preview").src = data;
         return data;
@@ -1631,7 +1588,7 @@
       if (!file) return;
       showLocalPreview(file, $("#add-for-preview"), $("#add-for-preview-wrap"));
       pendingForPhoto = null;
-      pendingForPhotoJob = compressImage(file, 640, 0.52).then((data) => {
+      pendingForPhotoJob = compressImage(file).then((data) => {
         pendingForPhoto = data;
         if (data) $("#add-for-preview").src = data;
         return data;
@@ -1651,7 +1608,7 @@
       $("#edit-clear-photo").checked = false;
       showLocalPreview(file, $("#edit-photo-preview"), $("#edit-photo-preview-wrap"));
       pendingEditPhoto = null;
-      pendingEditPhotoJob = compressImage(file, 640, 0.52).then((data) => {
+      pendingEditPhotoJob = compressImage(file).then((data) => {
         pendingEditPhoto = data;
         if (data) $("#edit-photo-preview").src = data;
         return data;
@@ -1701,9 +1658,14 @@
         face.innerHTML = `<img src="${preview}" alt="" />`;
       }
       if ($("#btn-own-avatar")) $("#btn-own-avatar").disabled = true;
-      setUploadStatus($("#own-avatar-status"), true, "Uploading photo…");
+      setUploadStatus($("#own-avatar-status"), true, "Preparing photo…");
       try {
         const data = await compressAvatar(file);
+        if (data) {
+          const faceNow = $("#own-avatar-face");
+          if (faceNow) faceNow.innerHTML = `<img src="${data}" alt="" />`;
+        }
+        setUploadStatus($("#own-avatar-status"), true, "Uploading photo…");
         await fetchAvatars();
         const next = { byId: { ...(avatars.byId || {}), [user.memberId]: data }, updatedAt: Date.now() };
         await putAvatars(next);
