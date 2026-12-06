@@ -60,20 +60,13 @@
       <section id="panel-mine" class="panel" hidden>
         <div id="my-list-switcher" class="list-switcher" hidden></div>
         <div class="card">
-          <h2 id="my-list-title">My wish list</h2>
-          <p class="hint" id="my-list-hint">You always see your private items. You won’t see who claimed or shared your gifts.</p>
-          <form id="form-add" class="add-form">
-            <label class="field"><span>Gift idea <em>*</em></span><input id="item-name" required maxlength="160" placeholder="Add your first wish" /></label>
-            <label class="field"><span>Notes</span><input id="item-notes" maxlength="240" placeholder="Optional" /></label>
-            <label class="field"><span>Link</span><input id="item-link" type="url" maxlength="500" placeholder="https://…" /></label>
-            <label class="field"><span>Photo</span><input id="item-photo" type="file" accept="image/*" /></label>
-            <div id="photo-preview-wrap" class="photo-preview" hidden>
-              <img id="photo-preview" alt="Preview" />
-              <button type="button" id="btn-clear-photo" class="btn ghost small">Remove photo</button>
+          <div class="list-head">
+            <div class="list-head-text">
+              <h2 id="my-list-title">My wish list</h2>
+              <p class="hint" id="my-list-hint">You always see your private items. You won’t see who claimed or shared your gifts.</p>
             </div>
-            <label class="check"><input type="checkbox" id="item-private" /><span>Private — others only see a private count</span></label>
-            <button type="submit" class="btn primary">Add to this list</button>
-          </form>
+            <button type="button" id="btn-open-add-mine" class="btn primary small">Add a gift</button>
+          </div>
           <div id="my-items" class="items"></div>
         </div>
         <div id="added-for-card" class="card added-for-card" hidden>
@@ -87,22 +80,6 @@
         <div id="person-picker" class="person-scroller" role="listbox" aria-label="Family members"></div>
         <div id="person-list-view">
           <div id="person-list-header"></div>
-          <div id="add-for-card" class="card add-for-card" hidden>
-            <h2>Add a gift</h2>
-            <p class="hint" id="add-for-hint">They won’t see this. Other people will, unless you mark it private.</p>
-            <form id="form-add-for" class="add-form">
-              <label class="field"><span>Gift idea <em>*</em></span><input id="add-for-name" required maxlength="160" placeholder="Gift name" /></label>
-              <label class="field"><span>Notes</span><input id="add-for-notes" maxlength="240" placeholder="Optional details" /></label>
-              <label class="field"><span>Link</span><input id="add-for-link" type="url" maxlength="500" placeholder="https://…" /></label>
-              <label class="field"><span>Photo</span><input id="add-for-photo" type="file" accept="image/*" /></label>
-              <div id="add-for-preview-wrap" class="photo-preview" hidden>
-                <img id="add-for-preview" alt="Preview" />
-                <button type="button" id="btn-clear-for-photo" class="btn ghost small">Remove photo</button>
-              </div>
-              <label class="check"><input type="checkbox" id="add-for-private" /><span>Private — only you can see this</span></label>
-              <button type="submit" class="btn primary" id="add-for-submit">Add a gift</button>
-            </form>
-          </div>
           <div id="person-list-body"></div>
         </div>
       </section>
@@ -110,6 +87,40 @@
       <p id="sync-status" class="sync" aria-live="polite">Ready</p>
     </section>
   </div>
+
+  <dialog id="add-dialog" class="add-sheet">
+    <div class="sheet-head">
+      <h2 id="add-dialog-title">Add a gift</h2>
+      <button type="button" id="btn-add-close" class="chip chip-muted">Close</button>
+    </div>
+    <div class="sheet-body">
+      <p class="hint" id="add-dialog-hint"></p>
+      <form id="form-add" class="add-form">
+        <label class="field"><span>Gift idea <em>*</em></span><input id="item-name" required maxlength="160" placeholder="Add your first wish" /></label>
+        <label class="field"><span>Notes</span><input id="item-notes" maxlength="240" placeholder="Optional" /></label>
+        <label class="field"><span>Link</span><input id="item-link" type="url" maxlength="500" placeholder="https://…" /></label>
+        <label class="field"><span>Photo</span><input id="item-photo" type="file" accept="image/*" /></label>
+        <div id="photo-preview-wrap" class="photo-preview" hidden>
+          <img id="photo-preview" alt="Preview" />
+          <button type="button" id="btn-clear-photo" class="btn ghost small">Remove photo</button>
+        </div>
+        <label class="check"><input type="checkbox" id="item-private" /><span>Private — others only see a private count</span></label>
+        <button type="submit" class="btn primary" id="add-mine-submit">Add to this list</button>
+      </form>
+      <form id="form-add-for" class="add-form" hidden>
+        <label class="field"><span>Gift idea <em>*</em></span><input id="add-for-name" required maxlength="160" placeholder="Gift name" /></label>
+        <label class="field"><span>Notes</span><input id="add-for-notes" maxlength="240" placeholder="Optional details" /></label>
+        <label class="field"><span>Link</span><input id="add-for-link" type="url" maxlength="500" placeholder="https://…" /></label>
+        <label class="field"><span>Photo</span><input id="add-for-photo" type="file" accept="image/*" /></label>
+        <div id="add-for-preview-wrap" class="photo-preview" hidden>
+          <img id="add-for-preview" alt="Preview" />
+          <button type="button" id="btn-clear-for-photo" class="btn ghost small">Remove photo</button>
+        </div>
+        <label class="check"><input type="checkbox" id="add-for-private" /><span>Private — only you can see this</span></label>
+        <button type="submit" class="btn primary" id="add-for-submit">Add a gift</button>
+      </form>
+    </div>
+  </dialog>
 
   <dialog id="edit-dialog">
     <form method="dialog" id="form-edit" class="card dialog-card">

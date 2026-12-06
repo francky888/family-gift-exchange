@@ -28,6 +28,7 @@
   let avatars = { byId: {}, updatedAt: 0 };
   let pendingPhoto = null;
   let pendingForPhoto = null;
+  let sheetScroll = null;
   let pollTimer = null;
   let writing = false;
   let selectedPersonKey = null;
@@ -602,7 +603,7 @@
     const box = $("#my-items");
     const mine = state.items.filter((it) => it.ownerId === activeOwnerId && !isSurpriseItem(it));
     if (!mine.length) {
-      setHtmlIfChanged(box, `<div class="empty">Add your first wish above — public or private.</div>`);
+      setHtmlIfChanged(box, `<div class="empty">Tap Add a gift to add your first wish — public or private.</div>`);
     } else {
       setHtmlIfChanged(box, mine.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).map((it) => {
         // recipient-blind: no claim status
@@ -695,6 +696,7 @@
   }
 
   function captureScroll() {
+    if (sheetScroll) return { x: sheetScroll.x, y: sheetScroll.y, scrollerLeft: sheetScroll.scrollerLeft };
     const scroller = $("#person-picker");
     return {
       x: window.scrollX,
@@ -705,6 +707,12 @@
 
   function restoreScroll(pos) {
     if (!pos) return;
+    if (document.body.classList.contains("sheet-open")) {
+      sheetScroll = { x: pos.x, y: pos.y, scrollerLeft: pos.scrollerLeft };
+      const scroller = $("#person-picker");
+      if (scroller && typeof pos.scrollerLeft === "number") scroller.scrollLeft = pos.scrollerLeft;
+      return;
+    }
     const apply = () => {
       window.scrollTo(pos.x, pos.y);
       const scroller = $("#person-picker");
@@ -797,15 +805,51 @@
     return actions;
   }
 
-  function renderAddForForm(group, isOwnList) {
-    const card = $("#add-for-card");
-    if (!card) return;
-    const canAdd = !!(group && !isOwnList);
-    card.hidden = !canAdd;
-    if (!canAdd) return;
-    const name = group.ownerName;
-    $("#add-for-hint").textContent = `${name} won’t see this. Other people will, unless you mark it private.`;
-    $("#add-for-submit").textContent = `Add for ${name}`;
+  function openAddSheet(mode) {
+    const dialog = $("#add-dialog");
+    if (!dialog) return;
+    if (mode === "for") {
+      const g = ownerGroups().find((x) => x.key === selectedPersonKey);
+      if (!g || ownedListIds(user).includes(g.ownerId)) return;
+      $("#form-add").hidden = true;
+      $("#form-add-for").hidden = false;
+      $("#add-dialog-title").textContent = "Add a gift";
+      const hint = $("#add-dialog-hint");
+      hint.hidden = false;
+      hint.textContent = `${g.ownerName} won’t see this. Other people will, unless you mark it private.`;
+      $("#add-for-submit").textContent = `Add for ${g.ownerName}`;
+    } else {
+      const owner = memberById(activeOwnerId) || memberById(user.memberId);
+      if (!owner || !ownedListIds(user).includes(owner.id)) return;
+      $("#form-add").hidden = false;
+      $("#form-add-for").hidden = true;
+      $("#add-dialog-title").textContent = "Add a gift";
+      const hint = $("#add-dialog-hint");
+      hint.hidden = false;
+      hint.textContent = owner.isJoint
+        ? "This goes on the Parents list. You both can edit it. You won’t see who claimed it."
+        : "You always see your private items. Others only see a private count if you tick private.";
+      $("#add-mine-submit").textContent = owner.id !== user.memberId ? `Add to ${owner.name}` : "Add to this list";
+    }
+    if (!sheetScroll) sheetScroll = captureScroll();
+    document.body.style.top = `-${sheetScroll.y}px`;
+    document.body.classList.add("sheet-open");
+    if (!dialog.open) dialog.showModal();
+    const first = mode === "for" ? $("#add-for-name") : $("#item-name");
+    if (first) setTimeout(() => first.focus(), 50);
+  }
+
+  function closeAddSheet() {
+    const dialog = $("#add-dialog");
+    if (dialog && dialog.open) dialog.close();
+  }
+
+  function unlockAddSheet() {
+    document.body.classList.remove("sheet-open");
+    document.body.style.top = "";
+    const pos = sheetScroll;
+    sheetScroll = null;
+    if (pos) restoreScroll(pos);
   }
 
   function renderPersonList(key) {
@@ -815,11 +859,9 @@
     if (!g) {
       setHtmlIfChanged(header, "");
       setHtmlIfChanged(body, `<div class="empty">Person not found.</div>`);
-      renderAddForForm(null, true);
       return;
     }
     const mine = ownedListIds(user).includes(g.ownerId);
-    renderAddForForm(g, mine);
     if (mine) {
       setHtmlIfChanged(header, `<article class="card person-card">
         <h2>${escapeHtml(g.ownerName)} <span class="muted">(your list)</span></h2>
@@ -831,8 +873,15 @@
     const { shown, privateCount } = listVisibility(g.items);
     const available = shown.filter((i) => !i.private && !isTaken(i)).length;
     const claimed = shown.filter((i) => !i.private && isTaken(i)).length;
-    let head = `<article class="card person-card"><h2>${escapeHtml(g.ownerName)}</h2>
-      <p class="count">${available} available · ${claimed} claimed/shared${privateCount ? ` · ${privateCount} private` : ""}</p></article>`;
+    const head = `<article class="card person-card">
+      <div class="person-head">
+        <div>
+          <h2>${escapeHtml(g.ownerName)}</h2>
+          <p class="count">${available} available · ${claimed} claimed/shared${privateCount ? ` · ${privateCount} private` : ""}</p>
+        </div>
+        <button type="button" class="btn primary small" data-act="open-add-for">Add a gift</button>
+      </div>
+    </article>`;
     setHtmlIfChanged(header, head);
     let html = `<div class="items">`;
     if (!shown.length && !privateCount) html += `<div class="empty">No wishes yet.</div>`;
@@ -952,6 +1001,7 @@
     $("#form-add").reset();
     pendingPhoto = null;
     $("#photo-preview-wrap").hidden = true;
+    closeAddSheet();
     toast("Wish added");
   }
 
@@ -991,6 +1041,7 @@
     $("#form-add-for").reset();
     pendingForPhoto = null;
     $("#add-for-preview-wrap").hidden = true;
+    closeAddSheet();
     toast("Added for " + (owner ? owner.name : g.ownerName));
   }
 
@@ -1210,6 +1261,17 @@
     });
     $("#form-add").addEventListener("submit", onAdd);
     $("#form-add-for").addEventListener("submit", onAddFor);
+    $("#btn-open-add-mine").addEventListener("click", () => openAddSheet("mine"));
+    $("#btn-add-close").addEventListener("click", closeAddSheet);
+    $("#add-dialog").addEventListener("close", unlockAddSheet);
+    $("#add-dialog").addEventListener("cancel", (e) => { e.preventDefault(); closeAddSheet(); });
+    $("#add-dialog").addEventListener("click", (e) => {
+      if (e.target === e.currentTarget) closeAddSheet();
+    });
+    $("#person-list-header").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-act=open-add-for]");
+      if (btn) openAddSheet("for");
+    });
     $("#form-edit").addEventListener("submit", saveEdit);
     $("#btn-edit-cancel").addEventListener("click", () => $("#edit-dialog").close());
     $("#form-share").addEventListener("submit", saveShare);
