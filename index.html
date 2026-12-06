@@ -76,11 +76,33 @@
           </form>
           <div id="my-items" class="items"></div>
         </div>
+        <div id="added-for-card" class="card added-for-card" hidden>
+          <h2>Added for others</h2>
+          <p class="hint">The recipient won’t see these. Other people will, unless you marked one private.</p>
+          <div id="added-for-items" class="items"></div>
+        </div>
       </section>
 
       <section id="panel-family" class="panel">
         <div id="person-picker" class="person-scroller" role="listbox" aria-label="Family members"></div>
         <div id="person-list-view">
+          <div id="person-list-header"></div>
+          <div id="add-for-card" class="card add-for-card" hidden>
+            <h2>Add a gift</h2>
+            <p class="hint" id="add-for-hint">They won’t see this. Other people will, unless you mark it private.</p>
+            <form id="form-add-for" class="add-form">
+              <label class="field"><span>Gift idea <em>*</em></span><input id="add-for-name" required maxlength="160" placeholder="Gift name" /></label>
+              <label class="field"><span>Notes</span><input id="add-for-notes" maxlength="240" placeholder="Optional details" /></label>
+              <label class="field"><span>Link</span><input id="add-for-link" type="url" maxlength="500" placeholder="https://…" /></label>
+              <label class="field"><span>Photo</span><input id="add-for-photo" type="file" accept="image/*" /></label>
+              <div id="add-for-preview-wrap" class="photo-preview" hidden>
+                <img id="add-for-preview" alt="Preview" />
+                <button type="button" id="btn-clear-for-photo" class="btn ghost small">Remove photo</button>
+              </div>
+              <label class="check"><input type="checkbox" id="add-for-private" /><span>Private — only you can see this</span></label>
+              <button type="submit" class="btn primary" id="add-for-submit">Add a gift</button>
+            </form>
+          </div>
           <div id="person-list-body"></div>
         </div>
       </section>

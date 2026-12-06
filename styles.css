@@ -223,3 +223,9 @@ dialog::backdrop { background: rgba(42, 24, 16, 0.45); }
   #app { padding-top: 18px; }
   .topbar h1 { font-size: 1.15rem; }
 }
+
+.add-for-card { margin: 0 0 12px; }
+.add-for-card h2 { margin-bottom: 4px; }
+.added-for-card { margin-top: 12px; }
+.added-by { margin: 6px 0 0; font-size: 0.88rem; color: var(--muted); }
+.for-label { margin: 0 0 6px; font-size: 0.82rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; }

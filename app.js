@@ -27,6 +27,7 @@
   let state = null;
   let avatars = { byId: {}, updatedAt: 0 };
   let pendingPhoto = null;
+  let pendingForPhoto = null;
   let pollTimer = null;
   let writing = false;
   let selectedPersonKey = null;
@@ -360,14 +361,14 @@
         saveLocal();
         writing = false;
         setSync("Up to date");
-        render();
+        render({ preserveScroll: true });
         return true;
       } catch (_) {
         await new Promise((r) => setTimeout(r, 120 + i * 100));
       }
     }
     const next = mutator(structuredClone(state));
-    if (next !== false) { next.updatedAt = Date.now(); state = next; saveLocal(); render(); }
+    if (next !== false) { next.updatedAt = Date.now(); state = next; saveLocal(); render({ preserveScroll: true }); }
     writing = false;
     setSync("Saved on this phone (sync pending)");
     return true;
@@ -467,6 +468,43 @@
     return isOwnerOfItem(item, u);
   }
 
+  function isSurpriseItem(item) {
+    if (!item || !item.addedById) return false;
+    return !ownedListIds({ memberId: item.addedById, name: item.addedByName || "" }).includes(item.ownerId);
+  }
+
+  function isAdder(item, u = user) {
+    return !!(u && item && item.addedById === u.memberId);
+  }
+
+  function canManageItem(item, u = user) {
+    if (!item || !u) return false;
+    if (isSurpriseItem(item)) return isAdder(item, u);
+    return isOwnerOfItem(item, u);
+  }
+
+  function canSeeItemDetails(item, u = user) {
+    if (!item || !u) return false;
+    if (isSurpriseItem(item)) {
+      if (isOwnerOfItem(item, u)) return false;
+      if (item.private) return isAdder(item, u);
+      return true;
+    }
+    if (item.private) return isOwnerOfItem(item, u);
+    return true;
+  }
+
+  function listVisibility(items, u = user) {
+    const shown = [];
+    let privateCount = 0;
+    for (const it of items) {
+      if (isSurpriseItem(it) && isOwnerOfItem(it, u)) continue;
+      if (canSeeItemDetails(it, u)) shown.push(it);
+      else if (it.private) privateCount += 1;
+    }
+    return { shown, privateCount };
+  }
+
   function escapeHtml(s) {
     return String(s == null ? "" : s)
       .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -562,14 +600,13 @@
       : "You always see your private items. You won’t see who claimed or shared your gifts.";
 
     const box = $("#my-items");
-    const mine = state.items.filter((it) => it.ownerId === activeOwnerId);
+    const mine = state.items.filter((it) => it.ownerId === activeOwnerId && !isSurpriseItem(it));
     if (!mine.length) {
-      box.innerHTML = `<div class="empty">Add your first wish above — public or private.</div>`;
-      return;
-    }
-    box.innerHTML = mine.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).map((it) => {
-      // recipient-blind: no claim status
-      return `<article class="item ${it.private ? "private-own" : ""}" data-id="${escapeHtml(it.id)}">
+      setHtmlIfChanged(box, `<div class="empty">Add your first wish above — public or private.</div>`);
+    } else {
+      setHtmlIfChanged(box, mine.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).map((it) => {
+        // recipient-blind: no claim status
+        return `<article class="item ${it.private ? "private-own" : ""}" data-id="${escapeHtml(it.id)}">
         <div class="item-top">
           <h3>${escapeHtml(it.name)}</h3>
           ${it.private ? `<span class="badge private">Private</span>` : `<span class="badge open">On this list</span>`}
@@ -583,7 +620,41 @@
           <button type="button" class="btn danger small" data-act="delete">Remove</button>
         </div>
       </article>`;
-    }).join("");
+      }).join(""));
+    }
+    renderAddedForItems();
+  }
+
+  function renderAddedForItems() {
+    const card = $("#added-for-card");
+    const box = $("#added-for-items");
+    if (!card || !box) return;
+    const mine = state.items.filter((it) => isSurpriseItem(it) && isAdder(it))
+      .sort((a, b) => (a.ownerName || "").localeCompare(b.ownerName || "") || (b.createdAt || 0) - (a.createdAt || 0));
+    if (!mine.length) {
+      card.hidden = true;
+      setHtmlIfChanged(box, "");
+      return;
+    }
+    card.hidden = false;
+    setHtmlIfChanged(box, mine.map((it) => {
+      const st = it.private ? { cls: "private", text: "Private" } : statusLabel(it);
+      return `<article class="item ${it.private ? "private-own" : ""}" data-id="${escapeHtml(it.id)}">
+        <p class="for-label">Added for ${escapeHtml(firstName(it.ownerName) || "someone")}</p>
+        <div class="item-top">
+          <h3>${escapeHtml(it.name)}</h3>
+          <span class="badge ${st.cls}">${escapeHtml(st.text)}</span>
+        </div>
+        ${it.notes ? `<p class="notes">${escapeHtml(it.notes)}</p>` : ""}
+        ${it.link ? `<p class="meta"><a class="linkish" href="${escapeHtml(it.link)}" target="_blank" rel="noopener">Open link</a></p>` : ""}
+        ${it.photo ? `<div class="photo-frame"><img class="thumb" src="${escapeHtml(it.photo)}" alt="" /></div>` : ""}
+        <div class="actions">
+          <button type="button" class="btn ghost small" data-act="edit">Edit</button>
+          <button type="button" class="btn ghost small" data-act="toggle-private">${it.private ? "Make public" : "Make private"}</button>
+          <button type="button" class="btn danger small" data-act="delete">Remove</button>
+        </div>
+      </article>`;
+    }).join(""));
   }
 
   function ownerGroups() {
@@ -699,45 +770,85 @@
     return changed;
   }
 
+  function surpriseByline(it) {
+    if (!isSurpriseItem(it)) return "";
+    const who = isAdder(it) ? "you" : firstName(it.addedByName || "someone");
+    return `<p class="added-by">Added by ${escapeHtml(who)}</p>`;
+  }
+
+  function itemActionsHtml(it) {
+    let actions = "";
+    if (canManageItem(it)) {
+      actions += `<button type="button" class="btn ghost small" data-act="edit">Edit</button>
+                  <button type="button" class="btn ghost small" data-act="toggle-private">${it.private ? "Make public" : "Make private"}</button>
+                  <button type="button" class="btn danger small" data-act="delete">Remove</button>`;
+    }
+    if (!it.private && !isOwnerOfItem(it)) {
+      if (!isTaken(it)) {
+        actions += `<button type="button" class="btn primary small" data-act="claim">I'll get this</button>
+                    <button type="button" class="btn ghost small" data-act="share">Share with…</button>`;
+      } else if (iAmIn(it)) {
+        actions += `<button type="button" class="btn ghost small" data-act="share">Edit share</button>
+                    <button type="button" class="btn ghost small" data-act="leave">Leave / unclaim</button>`;
+      } else if (!canManageItem(it)) {
+        actions += `<span class="muted">Already taken or shared</span>`;
+      }
+    }
+    return actions;
+  }
+
+  function renderAddForForm(group, isOwnList) {
+    const card = $("#add-for-card");
+    if (!card) return;
+    const canAdd = !!(group && !isOwnList);
+    card.hidden = !canAdd;
+    if (!canAdd) return;
+    const name = group.ownerName;
+    $("#add-for-hint").textContent = `${name} won’t see this. Other people will, unless you mark it private.`;
+    $("#add-for-submit").textContent = `Add for ${name}`;
+  }
+
   function renderPersonList(key) {
     const g = ownerGroups().find((x) => x.key === key);
+    const header = $("#person-list-header");
     const body = $("#person-list-body");
-    if (!g) { setHtmlIfChanged(body, `<div class="empty">Person not found.</div>`); return; }
+    if (!g) {
+      setHtmlIfChanged(header, "");
+      setHtmlIfChanged(body, `<div class="empty">Person not found.</div>`);
+      renderAddForForm(null, true);
+      return;
+    }
     const mine = ownedListIds(user).includes(g.ownerId);
+    renderAddForForm(g, mine);
     if (mine) {
-      setHtmlIfChanged(body, `<article class="card person-card">
+      setHtmlIfChanged(header, `<article class="card person-card">
         <h2>${escapeHtml(g.ownerName)} <span class="muted">(your list)</span></h2>
         <p class="count">Open <strong>My lists</strong> to edit. Claim/share status stays hidden so gifts are a surprise.</p>
       </article>`);
+      setHtmlIfChanged(body, "");
       return;
     }
-    const publicItems = g.items.filter((i) => !i.private);
-    const privateCount = g.items.filter((i) => i.private).length;
-    let html = `<article class="card person-card"><h2>${escapeHtml(g.ownerName)}</h2>
-      <p class="count">${publicItems.filter((i)=>!isTaken(i)).length} available · ${publicItems.filter(isTaken).length} claimed/shared${privateCount ? ` · ${privateCount} private` : ""}</p><div class="items">`;
-    if (!publicItems.length && !privateCount) html += `<div class="empty">No wishes yet.</div>`;
-    html += publicItems.sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).map((it) => {
-      const st = statusLabel(it);
-      let actions = "";
-      if (!isTaken(it)) {
-        actions = `<button type="button" class="btn primary small" data-act="claim">I'll get this</button>
-                   <button type="button" class="btn ghost small" data-act="share">Share with…</button>`;
-      } else if (iAmIn(it)) {
-        actions = `<button type="button" class="btn ghost small" data-act="share">Edit share</button>
-                   <button type="button" class="btn ghost small" data-act="leave">Leave / unclaim</button>`;
-      } else {
-        actions = `<span class="muted">Already taken or shared</span>`;
-      }
-      return `<article class="item" data-id="${escapeHtml(it.id)}">
+    const { shown, privateCount } = listVisibility(g.items);
+    const available = shown.filter((i) => !i.private && !isTaken(i)).length;
+    const claimed = shown.filter((i) => !i.private && isTaken(i)).length;
+    let head = `<article class="card person-card"><h2>${escapeHtml(g.ownerName)}</h2>
+      <p class="count">${available} available · ${claimed} claimed/shared${privateCount ? ` · ${privateCount} private` : ""}</p></article>`;
+    setHtmlIfChanged(header, head);
+    let html = `<div class="items">`;
+    if (!shown.length && !privateCount) html += `<div class="empty">No wishes yet.</div>`;
+    html += shown.sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).map((it) => {
+      const st = it.private ? { cls: "private", text: "Private" } : statusLabel(it);
+      return `<article class="item ${it.private ? "private-own" : ""}" data-id="${escapeHtml(it.id)}">
         <div class="item-top"><h3>${escapeHtml(it.name)}</h3><span class="badge ${st.cls}">${escapeHtml(st.text)}</span></div>
+        ${surpriseByline(it)}
         ${it.notes ? `<p class="notes">${escapeHtml(it.notes)}</p>` : ""}
         ${it.link ? `<p class="meta"><a class="linkish" href="${escapeHtml(it.link)}" target="_blank" rel="noopener">Open link</a></p>` : ""}
         ${it.photo ? `<div class="photo-frame"><img class="thumb" src="${escapeHtml(it.photo)}" alt="" /></div>` : ""}
-        <div class="actions">${actions}</div>
+        <div class="actions">${itemActionsHtml(it)}</div>
       </article>`;
     }).join("");
     if (privateCount) html += `<div class="private-placeholder">${privateCount} private item${privateCount === 1 ? "" : "s"}</div>`;
-    html += `</div></article>`;
+    html += `</div>`;
     setHtmlIfChanged(body, html);
   }
 
@@ -844,11 +955,50 @@
     toast("Wish added");
   }
 
+  async function onAddFor(e) {
+    e.preventDefault();
+    const name = ($("#add-for-name").value || "").trim();
+    if (!name) return;
+    const g = ownerGroups().find((x) => x.key === selectedPersonKey);
+    if (!g) { toast("Pick someone first"); return; }
+    if (ownedListIds(user).includes(g.ownerId)) {
+      toast("Add to your own list from My lists");
+      return;
+    }
+    const owner = memberById(g.ownerId);
+    const photo = pendingForPhoto;
+    await mutate((s) => {
+      s.items.push({
+        id: uid("i"),
+        ownerId: g.ownerId,
+        ownerName: owner ? owner.name : g.ownerName,
+        name,
+        notes: ($("#add-for-notes").value || "").trim(),
+        link: ($("#add-for-link").value || "").trim(),
+        photo,
+        private: $("#add-for-private").checked,
+        addedById: user.memberId,
+        addedByName: user.name,
+        claimedBy: null,
+        claimedById: null,
+        claimedAt: null,
+        sharers: [],
+        createdAt: Date.now(),
+        updatedAt: Date.now()
+      });
+      return s;
+    });
+    $("#form-add-for").reset();
+    pendingForPhoto = null;
+    $("#add-for-preview-wrap").hidden = true;
+    toast("Added for " + (owner ? owner.name : g.ownerName));
+  }
+
   async function claimItem(id) {
     const ok = await mutate((s) => {
       const it = s.items.find((x) => x.id === id);
       if (!it) return false;
-      if (isOwnerOfItem(it)) { toast("You can’t claim your own item"); return false; }
+      if (isOwnerOfItem(it) || !canSeeItemDetails(it)) { toast("You can’t claim this item"); return false; }
       if (it.private) { toast("That item is private"); return false; }
       if (isTaken(it)) { toast("Already taken or shared"); return false; }
       it.claimedBy = user.name;
@@ -869,9 +1019,9 @@
     if (isTaken(it) && !iAmIn(it)) { toast("Already taken or shared"); return; }
     $("#share-item-id").value = id;
     const candidates = state.members.filter((m) =>
-      m.id !== it.ownerId &&
       m.id !== user.memberId &&
-      !m.isJoint // don't share-with the Parents joint persona as a buyer
+      !m.isJoint &&
+      !isOwnerOfItem(it, { memberId: m.id, name: m.name })
     );
     const current = new Set((it.sharers || []).map((s) => s.memberId || s.name));
     $("#share-member-list").innerHTML = candidates.length
@@ -929,7 +1079,7 @@
     if (!confirm("Remove this wish?")) return;
     await mutate((s) => {
       const it = s.items.find((x) => x.id === id);
-      if (!it || !isOwnerOfItem(it)) return false;
+      if (!it || !canManageItem(it)) return false;
       s.items = s.items.filter((x) => x.id !== id);
       return s;
     });
@@ -938,7 +1088,7 @@
   async function togglePrivate(id) {
     await mutate((s) => {
       const it = s.items.find((x) => x.id === id);
-      if (!it || !isOwnerOfItem(it)) return false;
+      if (!it || !canManageItem(it)) return false;
       it.private = !it.private;
       it.updatedAt = Date.now();
       return s;
@@ -947,12 +1097,18 @@
 
   function openEdit(id) {
     const it = state.items.find((x) => x.id === id);
-    if (!it || !isOwnerOfItem(it)) return;
+    if (!it || !canManageItem(it)) return;
     $("#edit-id").value = it.id;
     $("#edit-name").value = it.name;
     $("#edit-notes").value = it.notes || "";
     $("#edit-link").value = it.link || "";
     $("#edit-private").checked = !!it.private;
+    const privLabel = $("#edit-private") && $("#edit-private").closest("label") && $("#edit-private").closest("label").querySelector("span");
+    if (privLabel) {
+      privLabel.textContent = isSurpriseItem(it)
+        ? "Private — only you can see this"
+        : "Private item";
+    }
     $("#edit-clear-photo").checked = false;
     $("#edit-photo").value = "";
     $("#edit-dialog").showModal();
@@ -971,7 +1127,7 @@
     }
     await mutate((s) => {
       const it = s.items.find((x) => x.id === id);
-      if (!it || !isOwnerOfItem(it)) return false;
+      if (!it || !canManageItem(it)) return false;
       it.name = name;
       it.notes = ($("#edit-notes").value || "").trim();
       it.link = ($("#edit-link").value || "").trim();
@@ -1040,7 +1196,20 @@
       if (el) el.addEventListener("keydown", (e) => { if (e.key === "Enter") onLogin(); });
     });
 
+    $("#add-for-photo").addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        pendingForPhoto = await compressImage(file);
+        $("#add-for-preview").src = pendingForPhoto;
+        $("#add-for-preview-wrap").hidden = false;
+      } catch (err) { toast(err.message || "Photo failed"); pendingForPhoto = null; }
+    });
+    $("#btn-clear-for-photo").addEventListener("click", () => {
+      pendingForPhoto = null; $("#add-for-photo").value = ""; $("#add-for-preview-wrap").hidden = true;
+    });
     $("#form-add").addEventListener("submit", onAdd);
+    $("#form-add-for").addEventListener("submit", onAddFor);
     $("#form-edit").addEventListener("submit", saveEdit);
     $("#btn-edit-cancel").addEventListener("click", () => $("#edit-dialog").close());
     $("#form-share").addEventListener("submit", saveShare);
@@ -1092,7 +1261,7 @@
         restoreScroll(pos);
       }
     });
-    $("#my-items").addEventListener("click", (e) => {
+    function onItemAct(e) {
       const btn = e.target.closest("[data-act]");
       if (!btn) return;
       const id = btn.closest("[data-id]")?.dataset.id;
@@ -1100,16 +1269,13 @@
       if (btn.dataset.act === "edit") openEdit(id);
       if (btn.dataset.act === "delete") deleteItem(id);
       if (btn.dataset.act === "toggle-private") togglePrivate(id);
-    });
-    $("#person-list-body").addEventListener("click", (e) => {
-      const btn = e.target.closest("[data-act]");
-      if (!btn) return;
-      const id = btn.closest("[data-id]")?.dataset.id;
-      if (!id) return;
       if (btn.dataset.act === "claim") claimItem(id);
       if (btn.dataset.act === "share") openShareDialog(id);
       if (btn.dataset.act === "leave") leaveItem(id);
-    });
+    }
+    $("#my-items").addEventListener("click", onItemAct);
+    $("#added-for-items").addEventListener("click", onItemAct);
+    $("#person-list-body").addEventListener("click", onItemAct);
 
     setSync("Loading…");
     await initState();
