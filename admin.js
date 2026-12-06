@@ -24,6 +24,7 @@
   let adminSession = null;
   let avatars = { byId: {}, updatedAt: 0 };
   let avatarTargetId = null;
+  let avatarBusy = false;
 
   function toast(msg) {
     const el = $("#toast");
@@ -131,6 +132,15 @@
       }
     }
     avatars = { byId: { ...prev, ...byId }, updatedAt: Date.now() };
+  }
+
+
+  function setUploadStatus(el, busy, text) {
+    if (!el) return;
+    el.hidden = !busy;
+    el.innerHTML = busy
+      ? `<span class="spinner" aria-hidden="true"></span><span>${escapeHtml(text || "Uploading photo…")}</span>`
+      : "";
   }
 
   function compressAvatar(file) {
@@ -425,16 +435,42 @@
       e.target.value = "";
       const id = avatarTargetId;
       avatarTargetId = null;
-      if (!file || !id) return;
+      if (!file || !id || avatarBusy) return;
+      const card = document.querySelector(`#member-table [data-id="${CSS.escape(id)}"]`);
+      const face = card && card.querySelector(".avatar-face");
+      const prevHtml = face ? face.innerHTML : "";
+      const prevClass = face ? face.className : "";
+      const preview = URL.createObjectURL(file);
+      avatarBusy = true;
+      if (face) {
+        face.classList.add("uploading");
+        face.innerHTML = `<img src="${preview}" alt="" />`;
+      }
+      Array.from(document.querySelectorAll("#member-table [data-act=avatar]")).forEach((b) => { b.disabled = true; });
+      const actBtn = card && card.querySelector("[data-act=avatar]");
+      if (actBtn) actBtn.textContent = "Uploading…";
+      setUploadStatus($("#admin-upload-status"), true, "Uploading photo…");
       try {
         const data = await compressAvatar(file);
         await fetchAvatars();
         const next = { byId: { ...(avatars.byId || {}), [id]: data }, updatedAt: Date.now() };
         await putAvatars(next);
+        avatarBusy = false;
+        setUploadStatus($("#admin-upload-status"), false);
+        try { URL.revokeObjectURL(preview); } catch (_) {}
         renderMembers();
-        toast("Photo updated");
+        toast("Photo uploaded");
       } catch (err) {
-        toast(err.message || "Photo failed");
+        avatarBusy = false;
+        if (face) {
+          face.className = prevClass;
+          face.innerHTML = prevHtml;
+        }
+        Array.from(document.querySelectorAll("#member-table [data-act=avatar]")).forEach((b) => { b.disabled = false; });
+        if (actBtn) actBtn.textContent = prevHtml && prevHtml.indexOf("<img") >= 0 ? "Change photo" : "Upload photo";
+        setUploadStatus($("#admin-upload-status"), false);
+        try { URL.revokeObjectURL(preview); } catch (_) {}
+        toast(err.message || "Could not upload photo. Try again.");
       }
     });
     $("#btn-save-member").addEventListener("click", saveMember);
@@ -458,7 +494,7 @@
         return;
       }
       if (btn.dataset.act === "avatar") {
-        if (!id) return;
+        if (!id || avatarBusy) return;
         avatarTargetId = id;
         $("#avatar-file").click();
         return;

@@ -315,3 +315,28 @@ body.sheet-open {
 body.has-add-bar #app { padding-bottom: 108px; }
 body.has-add-bar .toast { bottom: 100px; }
 body.sheet-open .add-gift-bar { visibility: hidden; }
+
+.upload-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 14px;
+  color: var(--primary);
+  font-weight: 650;
+  font-size: 0.95rem;
+  line-height: 1.3;
+}
+.upload-status[hidden] { display: none !important; }
+.whoami .upload-status { margin: 6px 0 0; }
+.spinner {
+  width: 18px;
+  height: 18px;
+  border: 2.5px solid var(--line);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+  flex: 0 0 auto;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.avatar-face.uploading { opacity: 0.8; }
+.btn[disabled], button[disabled] { opacity: 0.55; cursor: not-allowed; }

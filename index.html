@@ -48,7 +48,8 @@
         <div>
           <span class="muted">Signed in as</span>
           <strong id="display-name"></strong>
-          <div class="muted tiny">Tap your photo to change it</div>
+          <div class="muted tiny" id="own-avatar-hint">Tap your photo to change it</div>
+          <div class="upload-status" id="own-avatar-status" hidden></div>
         </div>
       </div>
 
@@ -90,6 +91,7 @@
     </div>
     <div class="sheet-body">
       <p class="hint" id="add-dialog-hint"></p>
+      <p class="upload-status" id="add-upload-status" hidden></p>
       <form id="form-add" class="add-form">
         <label class="field"><span>Gift idea <em>*</em></span><input id="item-name" required maxlength="160" placeholder="Add your first wish" /></label>
         <label class="field"><span>Notes</span><input id="item-notes" maxlength="240" placeholder="Optional" /></label>
@@ -125,10 +127,14 @@
       <label class="field"><span>Notes</span><input id="edit-notes" maxlength="240" /></label>
       <label class="field"><span>Link</span><input id="edit-link" type="url" maxlength="500" /></label>
       <label class="field"><span>Replace photo</span><input id="edit-photo" type="file" accept="image/*" /></label>
+      <div id="edit-photo-preview-wrap" class="photo-preview" hidden>
+        <img id="edit-photo-preview" alt="Preview" />
+      </div>
       <label class="check"><input type="checkbox" id="edit-clear-photo" /><span>Remove existing photo</span></label>
       <label class="check"><input type="checkbox" id="edit-private" /><span>Private item</span></label>
+      <p class="upload-status" id="edit-upload-status" hidden></p>
       <div class="row">
-        <button type="submit" class="btn primary">Save</button>
+        <button type="submit" class="btn primary" id="edit-save">Save</button>
         <button type="button" id="btn-edit-cancel" class="btn ghost">Cancel</button>
       </div>
     </form>

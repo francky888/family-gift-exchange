@@ -28,7 +28,14 @@
   let avatars = { byId: {}, updatedAt: 0 };
   let pendingPhoto = null;
   let pendingForPhoto = null;
+  let pendingPhotoJob = null;
+  let pendingForPhotoJob = null;
+  let pendingEditPhoto = null;
+  let pendingEditPhotoJob = null;
+  let previewUrls = [];
   let sheetScroll = null;
+  let formBusy = false;
+  let avatarBusy = false;
   let pollTimer = null;
   let writing = false;
   let selectedPersonKey = null;
@@ -347,7 +354,7 @@
     await fetchAvatars();
   }
 
-  async function mutate(mutator, { retries = 4 } = {}) {
+  async function mutate(mutator, { retries = 4, requireRemote = false } = {}) {
     writing = true;
     setSync("Saving…");
     for (let i = 0; i < retries; i++) {
@@ -368,6 +375,11 @@
         await new Promise((r) => setTimeout(r, 120 + i * 100));
       }
     }
+    if (requireRemote) {
+      writing = false;
+      setSync("Could not save");
+      return false;
+    }
     const next = mutator(structuredClone(state));
     if (next !== false) { next.updatedAt = Date.now(); state = next; saveLocal(); render({ preserveScroll: true }); }
     writing = false;
@@ -376,6 +388,45 @@
   }
 
   function setSync(t) { const el = $("#sync-status"); if (el) el.textContent = t; }
+
+  function setUploadStatus(el, busy, text) {
+    if (!el) return;
+    el.hidden = !busy;
+    el.innerHTML = busy
+      ? `<span class="spinner" aria-hidden="true"></span><span>${escapeHtml(text || "Saving…")}</span>`
+      : "";
+  }
+
+  function setFormBusy(root, busy, text) {
+    formBusy = !!busy;
+    if (!root) return;
+    setUploadStatus(root.querySelector(".upload-status"), busy, text);
+    root.querySelectorAll("button, input, textarea, select").forEach((el) => {
+      if (el.classList.contains("upload-status") || el.closest(".upload-status")) return;
+      el.disabled = !!busy;
+    });
+  }
+
+  function showLocalPreview(file, img, wrap) {
+    if (!file || !img) return;
+    const url = URL.createObjectURL(file);
+    previewUrls.push(url);
+    img.src = url;
+    if (wrap) wrap.hidden = false;
+  }
+
+  function revokePreviews() {
+    for (const url of previewUrls) {
+      try { URL.revokeObjectURL(url); } catch (_) {}
+    }
+    previewUrls = [];
+  }
+
+  async function waitPhotoJob(job, fallback) {
+    if (!job) return fallback;
+    try { return await job; }
+    catch (err) { throw err; }
+  }
 
   function compressImage(file, maxSide = 720, quality = 0.55) {
     return new Promise((resolve, reject) => {
@@ -871,6 +922,7 @@
   }
 
   function closeAddSheet() {
+    if (formBusy) return;
     const dialog = $("#add-dialog");
     if (dialog && dialog.open) dialog.close();
   }
@@ -948,7 +1000,7 @@
     const pos = preserveScroll ? captureScroll() : null;
     $("#display-name").textContent = user.name;
     const ownFace = $("#own-avatar-face");
-    if (ownFace) {
+    if (ownFace && !avatarBusy) {
       const me = memberById(user.memberId);
       ownFace.className = avatarFaceClass(me, user.name);
       const inner = avatarInner(me, user.name);
@@ -1005,40 +1057,64 @@
 
   async function onAdd(e) {
     e.preventDefault();
+    if (formBusy) return;
     const name = ($("#item-name").value || "").trim();
     if (!name) return;
     const ownerId = activeOwnerId || user.memberId;
     const owner = memberById(ownerId);
     if (!ownedListIds(user).includes(ownerId)) { toast("You can’t edit that list"); return; }
-    const photo = pendingPhoto;
-    await mutate((s) => {
-      s.items.push({
-        id: uid("i"),
-        ownerId,
-        ownerName: owner ? owner.name : user.name,
-        name,
-        notes: ($("#item-notes").value || "").trim(),
-        link: ($("#item-link").value || "").trim(),
-        photo,
-        private: $("#item-private").checked,
-        claimedBy: null,
-        claimedById: null,
-        claimedAt: null,
-        sharers: [],
-        createdAt: Date.now(),
-        updatedAt: Date.now()
-      });
-      return s;
-    });
-    $("#form-add").reset();
-    pendingPhoto = null;
-    $("#photo-preview-wrap").hidden = true;
-    closeAddSheet();
-    toast("Wish added");
+    const sheet = $("#add-dialog");
+    const hasPhoto = !!($("#item-photo").files && $("#item-photo").files[0]) || !!pendingPhoto || !!pendingPhotoJob;
+    setFormBusy(sheet, true, hasPhoto ? "Preparing photo…" : "Saving…");
+    try {
+      if (pendingPhotoJob) {
+        pendingPhoto = await waitPhotoJob(pendingPhotoJob, pendingPhoto);
+        pendingPhotoJob = null;
+      }
+      const photo = pendingPhoto;
+      if (hasPhoto) setFormBusy(sheet, true, "Uploading photo…");
+      else setFormBusy(sheet, true, "Saving…");
+      const ok = await mutate((s) => {
+        s.items.push({
+          id: uid("i"),
+          ownerId,
+          ownerName: owner ? owner.name : user.name,
+          name,
+          notes: ($("#item-notes").value || "").trim(),
+          link: ($("#item-link").value || "").trim(),
+          photo,
+          private: $("#item-private").checked,
+          claimedBy: null,
+          claimedById: null,
+          claimedAt: null,
+          sharers: [],
+          createdAt: Date.now(),
+          updatedAt: Date.now()
+        });
+        return s;
+      }, { requireRemote: true });
+      if (!ok) {
+        setFormBusy(sheet, false);
+        toast("Could not save. Check your connection and try again.");
+        return;
+      }
+      $("#form-add").reset();
+      pendingPhoto = null;
+      pendingPhotoJob = null;
+      $("#photo-preview-wrap").hidden = true;
+      revokePreviews();
+      setFormBusy(sheet, false);
+      closeAddSheet();
+      toast(photo ? "Photo uploaded" : "Wish added");
+    } catch (err) {
+      setFormBusy(sheet, false);
+      toast(err.message || "Could not save. Try again.");
+    }
   }
 
   async function onAddFor(e) {
     e.preventDefault();
+    if (formBusy) return;
     const name = ($("#add-for-name").value || "").trim();
     if (!name) return;
     const g = ownerGroups().find((x) => x.key === selectedPersonKey);
@@ -1048,33 +1124,54 @@
       return;
     }
     const owner = memberById(g.ownerId);
-    const photo = pendingForPhoto;
-    await mutate((s) => {
-      s.items.push({
-        id: uid("i"),
-        ownerId: g.ownerId,
-        ownerName: owner ? owner.name : g.ownerName,
-        name,
-        notes: ($("#add-for-notes").value || "").trim(),
-        link: ($("#add-for-link").value || "").trim(),
-        photo,
-        private: $("#add-for-private").checked,
-        addedById: user.memberId,
-        addedByName: user.name,
-        claimedBy: null,
-        claimedById: null,
-        claimedAt: null,
-        sharers: [],
-        createdAt: Date.now(),
-        updatedAt: Date.now()
-      });
-      return s;
-    });
-    $("#form-add-for").reset();
-    pendingForPhoto = null;
-    $("#add-for-preview-wrap").hidden = true;
-    closeAddSheet();
-    toast("Added for " + (owner ? owner.name : g.ownerName));
+    const sheet = $("#add-dialog");
+    const hasPhoto = !!($("#add-for-photo").files && $("#add-for-photo").files[0]) || !!pendingForPhoto || !!pendingForPhotoJob;
+    setFormBusy(sheet, true, hasPhoto ? "Preparing photo…" : "Saving…");
+    try {
+      if (pendingForPhotoJob) {
+        pendingForPhoto = await waitPhotoJob(pendingForPhotoJob, pendingForPhoto);
+        pendingForPhotoJob = null;
+      }
+      const photo = pendingForPhoto;
+      setFormBusy(sheet, true, photo ? "Uploading photo…" : "Saving…");
+      const ok = await mutate((s) => {
+        s.items.push({
+          id: uid("i"),
+          ownerId: g.ownerId,
+          ownerName: owner ? owner.name : g.ownerName,
+          name,
+          notes: ($("#add-for-notes").value || "").trim(),
+          link: ($("#add-for-link").value || "").trim(),
+          photo,
+          private: $("#add-for-private").checked,
+          addedById: user.memberId,
+          addedByName: user.name,
+          claimedBy: null,
+          claimedById: null,
+          claimedAt: null,
+          sharers: [],
+          createdAt: Date.now(),
+          updatedAt: Date.now()
+        });
+        return s;
+      }, { requireRemote: true });
+      if (!ok) {
+        setFormBusy(sheet, false);
+        toast("Could not save. Check your connection and try again.");
+        return;
+      }
+      $("#form-add-for").reset();
+      pendingForPhoto = null;
+      pendingForPhotoJob = null;
+      $("#add-for-preview-wrap").hidden = true;
+      revokePreviews();
+      setFormBusy(sheet, false);
+      closeAddSheet();
+      toast(photo ? "Photo uploaded" : "Added for " + (owner ? owner.name : g.ownerName));
+    } catch (err) {
+      setFormBusy(sheet, false);
+      toast(err.message || "Could not save. Try again.");
+    }
   }
 
   async function claimItem(id) {
@@ -1194,38 +1291,63 @@
     }
     $("#edit-clear-photo").checked = false;
     $("#edit-photo").value = "";
+    pendingEditPhoto = null;
+    pendingEditPhotoJob = null;
+    const wrap = $("#edit-photo-preview-wrap");
+    if (wrap) wrap.hidden = true;
+    if ($("#edit-photo-preview")) $("#edit-photo-preview").removeAttribute("src");
+    setFormBusy($("#edit-dialog"), false);
     $("#edit-dialog").showModal();
   }
 
   async function saveEdit(e) {
     e.preventDefault();
+    if (formBusy) return;
     const id = $("#edit-id").value;
     const name = ($("#edit-name").value || "").trim();
     if (!name) return;
-    let newPhoto;
+    const dlg = $("#edit-dialog");
     const file = $("#edit-photo").files && $("#edit-photo").files[0];
-    if (file) {
-      try { newPhoto = await compressImage(file); }
-      catch (err) { toast(err.message || "Photo failed"); return; }
+    const hasPhoto = !!file || !!pendingEditPhoto || !!pendingEditPhotoJob;
+    setFormBusy(dlg, true, hasPhoto ? "Preparing photo…" : "Saving…");
+    try {
+      if (pendingEditPhotoJob) {
+        pendingEditPhoto = await waitPhotoJob(pendingEditPhotoJob, pendingEditPhoto);
+        pendingEditPhotoJob = null;
+      }
+      let newPhoto = pendingEditPhoto;
+      if (!newPhoto && file) newPhoto = await compressImage(file);
+      setFormBusy(dlg, true, newPhoto ? "Uploading photo…" : "Saving…");
+      const ok = await mutate((s) => {
+        const it = s.items.find((x) => x.id === id);
+        if (!it || !canManageItem(it)) return false;
+        it.name = name;
+        it.notes = ($("#edit-notes").value || "").trim();
+        it.link = ($("#edit-link").value || "").trim();
+        it.private = $("#edit-private").checked;
+        if ($("#edit-clear-photo").checked) it.photo = null;
+        if (newPhoto) it.photo = newPhoto;
+        it.updatedAt = Date.now();
+        return s;
+      }, { requireRemote: true });
+      if (!ok) {
+        setFormBusy(dlg, false);
+        toast("Could not save. Check your connection and try again.");
+        return;
+      }
+      pendingEditPhoto = null;
+      pendingEditPhotoJob = null;
+      setFormBusy(dlg, false);
+      $("#edit-dialog").close();
+      toast(newPhoto ? "Photo uploaded" : "Saved");
+    } catch (err) {
+      setFormBusy(dlg, false);
+      toast(err.message || "Could not save. Try again.");
     }
-    await mutate((s) => {
-      const it = s.items.find((x) => x.id === id);
-      if (!it || !canManageItem(it)) return false;
-      it.name = name;
-      it.notes = ($("#edit-notes").value || "").trim();
-      it.link = ($("#edit-link").value || "").trim();
-      it.private = $("#edit-private").checked;
-      if ($("#edit-clear-photo").checked) it.photo = null;
-      if (newPhoto) it.photo = newPhoto;
-      it.updatedAt = Date.now();
-      return s;
-    });
-    $("#edit-dialog").close();
-    toast("Saved");
   }
 
   async function poll() {
-    if (writing || !user) return;
+    if (writing || avatarBusy || !user) return;
     try {
       const remote = migrateState(await fetchRemote());
       const avBefore = JSON.stringify((avatars && avatars.byId) || {});
@@ -1260,17 +1382,24 @@
       }
     }));
 
-    $("#item-photo").addEventListener("change", async (e) => {
+    $("#item-photo").addEventListener("change", (e) => {
       const file = e.target.files && e.target.files[0];
       if (!file) return;
-      try {
-        pendingPhoto = await compressImage(file);
-        $("#photo-preview").src = pendingPhoto;
-        $("#photo-preview-wrap").hidden = false;
-      } catch (err) { toast(err.message || "Photo failed"); pendingPhoto = null; }
+      showLocalPreview(file, $("#photo-preview"), $("#photo-preview-wrap"));
+      pendingPhoto = null;
+      pendingPhotoJob = compressImage(file).then((data) => {
+        pendingPhoto = data;
+        if (data) $("#photo-preview").src = data;
+        return data;
+      }).catch((err) => {
+        pendingPhoto = null;
+        pendingPhotoJob = null;
+        toast(err.message || "Photo failed");
+        throw err;
+      });
     });
     $("#btn-clear-photo").addEventListener("click", () => {
-      pendingPhoto = null; $("#item-photo").value = ""; $("#photo-preview-wrap").hidden = true;
+      pendingPhoto = null; pendingPhotoJob = null; $("#item-photo").value = ""; $("#photo-preview-wrap").hidden = true;
     });
 
     $("#btn-login").addEventListener("click", onLogin);
@@ -1279,17 +1408,41 @@
       if (el) el.addEventListener("keydown", (e) => { if (e.key === "Enter") onLogin(); });
     });
 
-    $("#add-for-photo").addEventListener("change", async (e) => {
+    $("#add-for-photo").addEventListener("change", (e) => {
       const file = e.target.files && e.target.files[0];
       if (!file) return;
-      try {
-        pendingForPhoto = await compressImage(file);
-        $("#add-for-preview").src = pendingForPhoto;
-        $("#add-for-preview-wrap").hidden = false;
-      } catch (err) { toast(err.message || "Photo failed"); pendingForPhoto = null; }
+      showLocalPreview(file, $("#add-for-preview"), $("#add-for-preview-wrap"));
+      pendingForPhoto = null;
+      pendingForPhotoJob = compressImage(file).then((data) => {
+        pendingForPhoto = data;
+        if (data) $("#add-for-preview").src = data;
+        return data;
+      }).catch((err) => {
+        pendingForPhoto = null;
+        pendingForPhotoJob = null;
+        toast(err.message || "Photo failed");
+        throw err;
+      });
     });
     $("#btn-clear-for-photo").addEventListener("click", () => {
-      pendingForPhoto = null; $("#add-for-photo").value = ""; $("#add-for-preview-wrap").hidden = true;
+      pendingForPhoto = null; pendingForPhotoJob = null; $("#add-for-photo").value = ""; $("#add-for-preview-wrap").hidden = true;
+    });
+    $("#edit-photo").addEventListener("change", (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      $("#edit-clear-photo").checked = false;
+      showLocalPreview(file, $("#edit-photo-preview"), $("#edit-photo-preview-wrap"));
+      pendingEditPhoto = null;
+      pendingEditPhotoJob = compressImage(file).then((data) => {
+        pendingEditPhoto = data;
+        if (data) $("#edit-photo-preview").src = data;
+        return data;
+      }).catch((err) => {
+        pendingEditPhoto = null;
+        pendingEditPhotoJob = null;
+        toast(err.message || "Photo failed");
+        throw err;
+      });
     });
     $("#form-add").addEventListener("submit", onAdd);
     $("#form-add-for").addEventListener("submit", onAddFor);
@@ -1303,7 +1456,7 @@
       if (e.target === e.currentTarget) closeAddSheet();
     });
     $("#form-edit").addEventListener("submit", saveEdit);
-    $("#btn-edit-cancel").addEventListener("click", () => $("#edit-dialog").close());
+    $("#btn-edit-cancel").addEventListener("click", () => { if (!formBusy) $("#edit-dialog").close(); });
     $("#form-share").addEventListener("submit", saveShare);
     $("#btn-share-cancel").addEventListener("click", () => $("#share-dialog").close());
     $("#btn-logout").addEventListener("click", () => { clearUser(); showLogin(); toast("Signed out"); });
@@ -1319,19 +1472,45 @@
       renderMyItems();
     });
     async function saveOwnAvatar(file) {
-      if (!file || !user) return;
+      if (!file || !user || avatarBusy) return;
+      const face = $("#own-avatar-face");
+      const prevHtml = face ? face.innerHTML : "";
+      const prevClass = face ? face.className : "";
+      const preview = URL.createObjectURL(file);
+      avatarBusy = true;
+      if (face) {
+        face.classList.add("uploading");
+        face.innerHTML = `<img src="${preview}" alt="" />`;
+      }
+      if ($("#btn-own-avatar")) $("#btn-own-avatar").disabled = true;
+      setUploadStatus($("#own-avatar-status"), true, "Uploading photo…");
       try {
         const data = await compressAvatar(file);
         await fetchAvatars();
         const next = { byId: { ...(avatars.byId || {}), [user.memberId]: data }, updatedAt: Date.now() };
         await putAvatars(next);
+        avatarBusy = false;
+        setUploadStatus($("#own-avatar-status"), false);
+        if ($("#btn-own-avatar")) $("#btn-own-avatar").disabled = false;
+        try { URL.revokeObjectURL(preview); } catch (_) {}
         render();
-        toast("Photo updated");
+        toast("Photo uploaded");
       } catch (err) {
-        toast(err.message || "Photo failed");
+        avatarBusy = false;
+        if (face) {
+          face.className = prevClass;
+          face.innerHTML = prevHtml;
+        }
+        setUploadStatus($("#own-avatar-status"), false);
+        if ($("#btn-own-avatar")) $("#btn-own-avatar").disabled = false;
+        try { URL.revokeObjectURL(preview); } catch (_) {}
+        toast(err.message || "Could not upload photo. Try again.");
       }
     }
-    $("#btn-own-avatar") && $("#btn-own-avatar").addEventListener("click", () => $("#own-avatar-file").click());
+    $("#btn-own-avatar") && $("#btn-own-avatar").addEventListener("click", () => {
+      if (avatarBusy) return;
+      $("#own-avatar-file").click();
+    });
     $("#own-avatar-file") && $("#own-avatar-file").addEventListener("change", (e) => {
       const file = e.target.files && e.target.files[0];
       e.target.value = "";
