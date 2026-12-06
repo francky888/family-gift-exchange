@@ -624,6 +624,7 @@
       }).join(""));
     }
     renderAddedForItems();
+    updateAddGiftBar();
   }
 
   function renderAddedForItems() {
@@ -756,6 +757,7 @@
     });
     $("#panel-mine").hidden = tab !== "mine";
     $("#panel-family").hidden = tab !== "family";
+    updateAddGiftBar();
   }
 
   function renderPersonPicker({ revealSelected } = {}) {
@@ -803,6 +805,35 @@
       }
     }
     return actions;
+  }
+
+  function updateAddGiftBar() {
+    const bar = $("#add-gift-bar");
+    const btn = $("#btn-add-gift");
+    if (!bar || !btn) return;
+    const signedIn = !!(user && state && $("#screen-main") && !$("#screen-main").hidden);
+    const onMine = signedIn && $("#panel-mine") && !$("#panel-mine").hidden;
+    const onFamily = signedIn && $("#panel-family") && !$("#panel-family").hidden;
+    let show = false;
+    let mode = "mine";
+    let label = "Add a gift";
+    if (onMine) {
+      show = true;
+      mode = "mine";
+      const owner = memberById(activeOwnerId) || memberById(user.memberId);
+      if (owner && owner.id !== user.memberId) label = "Add a gift to " + owner.name;
+    } else if (onFamily) {
+      const g = ownerGroups().find((x) => x.key === selectedPersonKey);
+      if (g && !ownedListIds(user).includes(g.ownerId)) {
+        show = true;
+        mode = "for";
+        label = "Add a gift for " + g.ownerName;
+      }
+    }
+    btn.dataset.mode = mode;
+    if (btn.textContent !== label) btn.textContent = label;
+    bar.hidden = !show;
+    document.body.classList.toggle("has-add-bar", show);
   }
 
   function openAddSheet(mode) {
@@ -859,6 +890,7 @@
     if (!g) {
       setHtmlIfChanged(header, "");
       setHtmlIfChanged(body, `<div class="empty">Person not found.</div>`);
+      updateAddGiftBar();
       return;
     }
     const mine = ownedListIds(user).includes(g.ownerId);
@@ -868,21 +900,18 @@
         <p class="count">Open <strong>My lists</strong> to edit. Claim/share status stays hidden so gifts are a surprise.</p>
       </article>`);
       setHtmlIfChanged(body, "");
+      updateAddGiftBar();
       return;
     }
     const { shown, privateCount } = listVisibility(g.items);
     const available = shown.filter((i) => !i.private && !isTaken(i)).length;
     const claimed = shown.filter((i) => !i.private && isTaken(i)).length;
     const head = `<article class="card person-card">
-      <div class="person-head">
-        <div>
-          <h2>${escapeHtml(g.ownerName)}</h2>
-          <p class="count">${available} available · ${claimed} claimed/shared${privateCount ? ` · ${privateCount} private` : ""}</p>
-        </div>
-        <button type="button" class="btn primary small" data-act="open-add-for">Add a gift</button>
-      </div>
+      <h2>${escapeHtml(g.ownerName)}</h2>
+      <p class="count">${available} available · ${claimed} claimed/shared${privateCount ? ` · ${privateCount} private` : ""}</p>
     </article>`;
     setHtmlIfChanged(header, head);
+    updateAddGiftBar();
     let html = `<div class="items">`;
     if (!shown.length && !privateCount) html += `<div class="empty">No wishes yet.</div>`;
     html += shown.sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).map((it) => {
@@ -907,6 +936,7 @@
     if (view) view.hidden = false;
     renderPersonPicker({ revealSelected: !!revealSelected });
     if (selectedPersonKey) renderPersonList(selectedPersonKey);
+    else updateAddGiftBar();
   }
 
   function isAdminUser() {
@@ -930,6 +960,7 @@
     $("#link-admin").href = `admin.html?room=${encodeURIComponent(ROOM)}`;
     renderMyItems();
     renderFamily({ revealSelected: !!revealSelected });
+    updateAddGiftBar();
     if (pos) restoreScroll(pos);
   }
 
@@ -952,6 +983,7 @@
     $("#btn-share-link").hidden = true;
     $("#btn-logout").hidden = true;
     $("#link-admin").hidden = true;
+    updateAddGiftBar();
   }
 
   async function onLogin() {
@@ -1261,16 +1293,14 @@
     });
     $("#form-add").addEventListener("submit", onAdd);
     $("#form-add-for").addEventListener("submit", onAddFor);
-    $("#btn-open-add-mine").addEventListener("click", () => openAddSheet("mine"));
+    $("#btn-add-gift").addEventListener("click", () => {
+      openAddSheet($("#btn-add-gift").dataset.mode || "mine");
+    });
     $("#btn-add-close").addEventListener("click", closeAddSheet);
     $("#add-dialog").addEventListener("close", unlockAddSheet);
     $("#add-dialog").addEventListener("cancel", (e) => { e.preventDefault(); closeAddSheet(); });
     $("#add-dialog").addEventListener("click", (e) => {
       if (e.target === e.currentTarget) closeAddSheet();
-    });
-    $("#person-list-header").addEventListener("click", (e) => {
-      const btn = e.target.closest("[data-act=open-add-for]");
-      if (btn) openAddSheet("for");
     });
     $("#form-edit").addEventListener("submit", saveEdit);
     $("#btn-edit-cancel").addEventListener("click", () => $("#edit-dialog").close());

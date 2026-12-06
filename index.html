@@ -60,13 +60,8 @@
       <section id="panel-mine" class="panel" hidden>
         <div id="my-list-switcher" class="list-switcher" hidden></div>
         <div class="card">
-          <div class="list-head">
-            <div class="list-head-text">
-              <h2 id="my-list-title">My wish list</h2>
-              <p class="hint" id="my-list-hint">You always see your private items. You won’t see who claimed or shared your gifts.</p>
-            </div>
-            <button type="button" id="btn-open-add-mine" class="btn primary small">Add a gift</button>
-          </div>
+          <h2 id="my-list-title">My wish list</h2>
+          <p class="hint" id="my-list-hint">You always see your private items. You won’t see who claimed or shared your gifts.</p>
           <div id="my-items" class="items"></div>
         </div>
         <div id="added-for-card" class="card added-for-card" hidden>
@@ -152,6 +147,9 @@
     </form>
   </dialog>
 
+  <div id="add-gift-bar" class="add-gift-bar" hidden>
+    <button type="button" id="btn-add-gift" class="btn primary">Add a gift</button>
+  </div>
   <div id="toast" class="toast" hidden></div>
   <script src="seed.js"></script>
   <script src="app.js"></script>

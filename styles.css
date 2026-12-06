@@ -290,3 +290,28 @@ body.sheet-open {
     border-radius: var(--radius);
   }
 }
+
+.add-gift-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 15;
+  padding: 10px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+  background: linear-gradient(to top, var(--bg) 62%, rgba(250, 246, 242, 0.88));
+  box-shadow: 0 -6px 20px rgba(60, 30, 20, 0.08);
+  pointer-events: none;
+}
+.add-gift-bar .btn {
+  pointer-events: auto;
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  display: flex;
+  min-height: 52px;
+  font-size: 1.05rem;
+  font-weight: 750;
+}
+body.has-add-bar #app { padding-bottom: 108px; }
+body.has-add-bar .toast { bottom: 100px; }
+body.sheet-open .add-gift-bar { visibility: hidden; }
