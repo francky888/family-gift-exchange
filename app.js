@@ -26,6 +26,7 @@
   let user = null;
   let state = null;
   let avatars = { byId: {}, updatedAt: 0 };
+  let itemPhotos = { byId: {}, updatedAt: 0 };
   let pendingPhoto = null;
   let pendingForPhoto = null;
   let pendingPhotoJob = null;
@@ -262,12 +263,33 @@
     return res.json();
   }
   async function putRemote(next) {
+    // Guard: never write inline data-URL gift photos into /state (64KB MantleDB cap).
+    if (next && Array.isArray(next.items)) {
+      for (const it of next.items) {
+        if (isInlineDataPhoto(it.photo)) {
+          // Prefer converting to a short ref if we already hosted/cached it.
+          if (itemPhotos.byId && itemPhotos.byId[it.id]) {
+            it.photo = photoRefFor(it.id);
+          } else {
+            throw new Error("Photo still uploading — wait a moment and try again");
+          }
+        }
+      }
+    }
+    const body = JSON.stringify(next);
+    if (body.length > 60000) {
+      throw new Error("List data is too large to save — remove a large photo and try again");
+    }
     const res = await fetch(API, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(next)
+      body
     });
-    if (!res.ok) throw new Error("put " + res.status);
+    if (!res.ok) {
+      if (res.status === 413) throw new Error("Photo/list too large to save");
+      if (res.status === 429) throw new Error("Server is busy — wait a moment and try again");
+      throw new Error("put " + res.status);
+    }
   }
 
   function avatarUrl(id) {
@@ -332,6 +354,140 @@
     avatars = { byId: { ...prev, ...byId }, updatedAt: Date.now() };
   }
 
+  function itemPhotoUrl(id) {
+    return `https://mantledb.sh/v2/xmas-fc-${ROOM}/img/${encodeURIComponent(id)}`;
+  }
+
+  function photoRefFor(id) {
+    return "mantle-img:" + id;
+  }
+
+  function isMantlePhotoRef(photo) {
+    return typeof photo === "string" && photo.indexOf("mantle-img:") === 0;
+  }
+
+  function isInlineDataPhoto(photo) {
+    return typeof photo === "string" && photo.indexOf("data:image") === 0;
+  }
+
+  function mantleIdFromRef(photo) {
+    if (!isMantlePhotoRef(photo)) return null;
+    return photo.slice("mantle-img:".length) || null;
+  }
+
+  // Resolve a durable src for <img>. Static photos/* stay as paths.
+  // Mantle-hosted gift photos are loaded into itemPhotos (never stored in /state).
+  function resolvePhotoSrc(it) {
+    if (!it || !it.photo) return null;
+    const photo = it.photo;
+    if (isInlineDataPhoto(photo)) return photo; // legacy / in-flight only
+    if (isMantlePhotoRef(photo)) {
+      const id = mantleIdFromRef(photo) || it.id;
+      return (itemPhotos.byId && itemPhotos.byId[id]) || null;
+    }
+    return photo; // photos/w-12.jpg etc.
+  }
+
+  function hasPhoto(it) {
+    if (!it || !it.photo) return false;
+    if (isMantlePhotoRef(it.photo)) return true;
+    return !!it.photo;
+  }
+
+  async function putItemPhoto(id, dataUrl) {
+    if (!id || !dataUrl) throw new Error("Missing photo");
+    if (!isInlineDataPhoto(dataUrl)) throw new Error("Invalid photo data");
+    // Keep under MantleDB's 64KB/entry cap (JSON wrapper + field names).
+    if (dataUrl.length > 55000) {
+      throw new Error("Photo is still too large after compression — try a clearer/closer shot or a smaller image");
+    }
+    const res = await fetch(itemPhotoUrl(id), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ data: dataUrl, updatedAt: Date.now() })
+    });
+    if (!res.ok) {
+      throw new Error(res.status === 413
+        ? "Photo is too large to save — try a smaller photo"
+        : res.status === 429
+          ? "Server is busy — wait a moment and try again"
+          : "Could not save photo (" + res.status + ")");
+    }
+    itemPhotos = {
+      byId: { ...(itemPhotos.byId || {}), [id]: dataUrl },
+      updatedAt: Date.now()
+    };
+    return photoRefFor(id);
+  }
+
+  async function deleteItemPhoto(id) {
+    if (!id) return;
+    try {
+      await fetch(itemPhotoUrl(id), { method: "DELETE" });
+    } catch (_) {}
+    if (itemPhotos.byId && itemPhotos.byId[id]) {
+      const byId = { ...itemPhotos.byId };
+      delete byId[id];
+      itemPhotos = { byId, updatedAt: Date.now() };
+    }
+  }
+
+  async function fetchItemPhotos() {
+    if (!state || !Array.isArray(state.items)) return;
+    const byId = { ...(itemPhotos.byId || {}) };
+    const needed = [];
+    for (const it of state.items) {
+      if (!isMantlePhotoRef(it.photo)) continue;
+      const id = mantleIdFromRef(it.photo) || it.id;
+      if (!byId[id]) needed.push(id);
+    }
+    // Also try to recover legacy inline photos by migrating them out of /state
+    await Promise.all(needed.map(async (id) => {
+      try {
+        const res = await fetch(itemPhotoUrl(id), { cache: "no-store" });
+        if (!res.ok) return;
+        const v = readAvatarPayload(await res.json());
+        if (v) byId[id] = v;
+      } catch (_) {}
+    }));
+    itemPhotos = { byId, updatedAt: Date.now() };
+  }
+
+  // Move any legacy data:image photos out of the shared /state doc into /img/{id}.
+  async function migrateInlinePhotosOutOfState() {
+    if (!state || !Array.isArray(state.items)) return false;
+    let changed = false;
+    for (const it of state.items) {
+      if (!isInlineDataPhoto(it.photo)) continue;
+      const dataUrl = it.photo;
+      // Keep showing it from memory while we try to host it externally.
+      itemPhotos = {
+        byId: { ...(itemPhotos.byId || {}), [it.id]: dataUrl },
+        updatedAt: Date.now()
+      };
+      try {
+        const ref = await putItemPhoto(it.id, dataUrl);
+        it.photo = ref;
+        it.updatedAt = Date.now();
+        changed = true;
+      } catch (err) {
+        const msg = (err && err.message) || "";
+        // Transient errors (429/network): keep inline for now; retry next boot/poll.
+        if (/busy|429|network|fetch|Failed/i.test(msg)) {
+          console.warn("photo migrate deferred", it.id, msg);
+          continue;
+        }
+        // Photo itself cannot be stored even alone — keep wish, drop only the unbroken-too-large blob
+        // after caching so this session still shows it once.
+        console.warn("photo migrate failed", it.id, msg);
+        it.photo = photoRefFor(it.id);
+        it.updatedAt = Date.now();
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
   async function initState() {
     let remote = null;
     try { remote = await fetchRemote(); } catch (_) {}
@@ -340,6 +496,8 @@
     else if (local) state = migrateState(local);
     else state = buildSeedState();
     state = migrateState(state);
+    // Gift photos must not live as data URLs inside /state (64KB MantleDB cap).
+    const photoMigrated = await migrateInlinePhotosOutOfState();
     saveLocal();
     const fingerprint = (s) => {
       if (!s) return "";
@@ -347,11 +505,12 @@
       delete copy.updatedAt;
       return JSON.stringify(copy);
     };
-    if (!remote || fingerprint(state) !== fingerprint(remote)) {
+    if (photoMigrated || !remote || fingerprint(state) !== fingerprint(remote)) {
       state.updatedAt = Date.now();
       try { await putRemote(state); } catch (_) {}
     }
     await fetchAvatars();
+    await fetchItemPhotos();
   }
 
   async function mutate(mutator, { retries = 4, requireRemote = false } = {}) {
@@ -435,6 +594,7 @@
       const url = URL.createObjectURL(file);
       const img = new Image();
       img.onload = () => {
+        // Gift photos are stored in their own MantleDB entry (64KB cap), so stay under ~50KB.
         const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
         const canvas = document.createElement("canvas");
         canvas.width = Math.max(1, Math.round(img.width * scale));
@@ -443,7 +603,18 @@
         URL.revokeObjectURL(url);
         let data = canvas.toDataURL("image/jpeg", quality);
         let q = quality;
-        while (data.length > 60000 && q > 0.35) { q -= 0.08; data = canvas.toDataURL("image/jpeg", q); }
+        while (data.length > 50000 && q > 0.32) { q -= 0.07; data = canvas.toDataURL("image/jpeg", q); }
+        if (data.length > 55000) {
+          // Second pass: smaller side
+          const canvas2 = document.createElement("canvas");
+          const scale2 = Math.min(1, 480 / Math.max(img.width, img.height));
+          canvas2.width = Math.max(1, Math.round(img.width * scale2));
+          canvas2.height = Math.max(1, Math.round(img.height * scale2));
+          canvas2.getContext("2d").drawImage(img, 0, 0, canvas2.width, canvas2.height);
+          q = 0.5;
+          data = canvas2.toDataURL("image/jpeg", q);
+          while (data.length > 50000 && q > 0.28) { q -= 0.06; data = canvas2.toDataURL("image/jpeg", q); }
+        }
         resolve(data);
       };
       img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Could not read photo")); };
@@ -665,7 +836,7 @@
         </div>
         ${it.notes ? `<p class="notes">${escapeHtml(it.notes)}</p>` : ""}
         ${it.link ? `<p class="meta"><a class="linkish" href="${escapeHtml(it.link)}" target="_blank" rel="noopener">Open link</a></p>` : ""}
-        ${it.photo ? `<div class="photo-frame"><img class="thumb" src="${escapeHtml(it.photo)}" alt="" /></div>` : ""}
+        ${resolvePhotoSrc(it) ? `<div class="photo-frame"><img class="thumb" src="${escapeHtml(resolvePhotoSrc(it))}" alt="" /></div>` : ""}
         <div class="actions">
           <button type="button" class="btn ghost small" data-act="edit">Edit</button>
           <button type="button" class="btn ghost small" data-act="toggle-private">${it.private ? "Make public" : "Make private"}</button>
@@ -700,7 +871,7 @@
         </div>
         ${it.notes ? `<p class="notes">${escapeHtml(it.notes)}</p>` : ""}
         ${it.link ? `<p class="meta"><a class="linkish" href="${escapeHtml(it.link)}" target="_blank" rel="noopener">Open link</a></p>` : ""}
-        ${it.photo ? `<div class="photo-frame"><img class="thumb" src="${escapeHtml(it.photo)}" alt="" /></div>` : ""}
+        ${resolvePhotoSrc(it) ? `<div class="photo-frame"><img class="thumb" src="${escapeHtml(resolvePhotoSrc(it))}" alt="" /></div>` : ""}
         <div class="actions">
           <button type="button" class="btn ghost small" data-act="edit">Edit</button>
           <button type="button" class="btn ghost small" data-act="toggle-private">${it.private ? "Make public" : "Make private"}</button>
@@ -973,7 +1144,7 @@
         ${surpriseByline(it)}
         ${it.notes ? `<p class="notes">${escapeHtml(it.notes)}</p>` : ""}
         ${it.link ? `<p class="meta"><a class="linkish" href="${escapeHtml(it.link)}" target="_blank" rel="noopener">Open link</a></p>` : ""}
-        ${it.photo ? `<div class="photo-frame"><img class="thumb" src="${escapeHtml(it.photo)}" alt="" /></div>` : ""}
+        ${resolvePhotoSrc(it) ? `<div class="photo-frame"><img class="thumb" src="${escapeHtml(resolvePhotoSrc(it))}" alt="" /></div>` : ""}
         <div class="actions">${itemActionsHtml(it)}</div>
       </article>`;
     }).join("");
@@ -1071,12 +1242,18 @@
         pendingPhoto = await waitPhotoJob(pendingPhotoJob, pendingPhoto);
         pendingPhotoJob = null;
       }
-      const photo = pendingPhoto;
-      if (hasPhoto) setFormBusy(sheet, true, "Uploading photo…");
-      else setFormBusy(sheet, true, "Saving…");
+      let photoData = pendingPhoto;
+      const itemId = uid("i");
+      let photo = null;
+      if (photoData) {
+        setFormBusy(sheet, true, "Uploading photo…");
+        photo = await putItemPhoto(itemId, photoData);
+      } else {
+        setFormBusy(sheet, true, "Saving…");
+      }
       const ok = await mutate((s) => {
         s.items.push({
-          id: uid("i"),
+          id: itemId,
           ownerId,
           ownerName: owner ? owner.name : user.name,
           name,
@@ -1094,6 +1271,7 @@
         return s;
       }, { requireRemote: true });
       if (!ok) {
+        if (photo) { try { await deleteItemPhoto(itemId); } catch (_) {} }
         setFormBusy(sheet, false);
         toast("Could not save. Check your connection and try again.");
         return;
@@ -1132,11 +1310,18 @@
         pendingForPhoto = await waitPhotoJob(pendingForPhotoJob, pendingForPhoto);
         pendingForPhotoJob = null;
       }
-      const photo = pendingForPhoto;
-      setFormBusy(sheet, true, photo ? "Uploading photo…" : "Saving…");
+      let photoData = pendingForPhoto;
+      const itemId = uid("i");
+      let photo = null;
+      if (photoData) {
+        setFormBusy(sheet, true, "Uploading photo…");
+        photo = await putItemPhoto(itemId, photoData);
+      } else {
+        setFormBusy(sheet, true, "Saving…");
+      }
       const ok = await mutate((s) => {
         s.items.push({
-          id: uid("i"),
+          id: itemId,
           ownerId: g.ownerId,
           ownerName: owner ? owner.name : g.ownerName,
           name,
@@ -1156,6 +1341,7 @@
         return s;
       }, { requireRemote: true });
       if (!ok) {
+        if (photo) { try { await deleteItemPhoto(itemId); } catch (_) {} }
         setFormBusy(sheet, false);
         toast("Could not save. Check your connection and try again.");
         return;
@@ -1257,12 +1443,16 @@
 
   async function deleteItem(id) {
     if (!confirm("Remove this wish?")) return;
-    await mutate((s) => {
+    const existing = state.items.find((x) => x.id === id);
+    const ok = await mutate((s) => {
       const it = s.items.find((x) => x.id === id);
       if (!it || !canManageItem(it)) return false;
       s.items = s.items.filter((x) => x.id !== id);
       return s;
     });
+    if (ok && existing && (isMantlePhotoRef(existing.photo) || isInlineDataPhoto(existing.photo))) {
+      try { await deleteItemPhoto(id); } catch (_) {}
+    }
   }
 
   async function togglePrivate(id) {
@@ -1315,9 +1505,16 @@
         pendingEditPhoto = await waitPhotoJob(pendingEditPhotoJob, pendingEditPhoto);
         pendingEditPhotoJob = null;
       }
-      let newPhoto = pendingEditPhoto;
-      if (!newPhoto && file) newPhoto = await compressImage(file);
-      setFormBusy(dlg, true, newPhoto ? "Uploading photo…" : "Saving…");
+      let newPhotoData = pendingEditPhoto;
+      if (!newPhotoData && file) newPhotoData = await compressImage(file, 640, 0.52);
+      let newPhotoRef = null;
+      const clearPhoto = $("#edit-clear-photo").checked;
+      if (newPhotoData) {
+        setFormBusy(dlg, true, "Uploading photo…");
+        newPhotoRef = await putItemPhoto(id, newPhotoData);
+      } else {
+        setFormBusy(dlg, true, "Saving…");
+      }
       const ok = await mutate((s) => {
         const it = s.items.find((x) => x.id === id);
         if (!it || !canManageItem(it)) return false;
@@ -1325,11 +1522,16 @@
         it.notes = ($("#edit-notes").value || "").trim();
         it.link = ($("#edit-link").value || "").trim();
         it.private = $("#edit-private").checked;
-        if ($("#edit-clear-photo").checked) it.photo = null;
-        if (newPhoto) it.photo = newPhoto;
+        if (clearPhoto && !newPhotoRef) {
+          it.photo = null;
+        }
+        if (newPhotoRef) it.photo = newPhotoRef;
         it.updatedAt = Date.now();
         return s;
       }, { requireRemote: true });
+      if (ok && clearPhoto && !newPhotoRef) {
+        try { await deleteItemPhoto(id); } catch (_) {}
+      }
       if (!ok) {
         setFormBusy(dlg, false);
         toast("Could not save. Check your connection and try again.");
@@ -1339,7 +1541,7 @@
       pendingEditPhotoJob = null;
       setFormBusy(dlg, false);
       $("#edit-dialog").close();
-      toast(newPhoto ? "Photo uploaded" : "Saved");
+      toast(newPhotoRef ? "Photo uploaded" : "Saved");
     } catch (err) {
       setFormBusy(dlg, false);
       toast(err.message || "Could not save. Try again.");
@@ -1351,17 +1553,33 @@
     try {
       const remote = migrateState(await fetchRemote());
       const avBefore = JSON.stringify((avatars && avatars.byId) || {});
+      const phBefore = JSON.stringify((itemPhotos && itemPhotos.byId) || {});
       await fetchAvatars();
-      const avChanged = JSON.stringify((avatars && avatars.byId) || {}) !== avBefore;
       const stateChanged = !!(remote && remote.updatedAt && state && remote.updatedAt !== state.updatedAt);
       if (stateChanged) {
         state = remote; saveLocal();
         const ok = validateSession(user);
         if (!ok) { clearUser(); showLogin(); toast("Signed out — member removed or link changed"); return; }
         user = ok;
+      }
+      // Opportunistically move any legacy inline photos out of /state.
+      if (state.items.some((it) => isInlineDataPhoto(it.photo))) {
+        const moved = await migrateInlinePhotosOutOfState();
+        if (moved) {
+          try {
+            state.updatedAt = Date.now();
+            await putRemote(state);
+            saveLocal();
+          } catch (_) {}
+        }
+      }
+      await fetchItemPhotos();
+      const avChanged = JSON.stringify((avatars && avatars.byId) || {}) !== avBefore;
+      const phChanged = JSON.stringify((itemPhotos && itemPhotos.byId) || {}) !== phBefore;
+      if (stateChanged) {
         render({ preserveScroll: true });
         setSync("Updated just now");
-      } else if (avChanged) {
+      } else if (avChanged || phChanged) {
         render({ preserveScroll: true });
         setSync("Up to date");
       } else {
@@ -1387,7 +1605,7 @@
       if (!file) return;
       showLocalPreview(file, $("#photo-preview"), $("#photo-preview-wrap"));
       pendingPhoto = null;
-      pendingPhotoJob = compressImage(file).then((data) => {
+      pendingPhotoJob = compressImage(file, 640, 0.52).then((data) => {
         pendingPhoto = data;
         if (data) $("#photo-preview").src = data;
         return data;
@@ -1413,7 +1631,7 @@
       if (!file) return;
       showLocalPreview(file, $("#add-for-preview"), $("#add-for-preview-wrap"));
       pendingForPhoto = null;
-      pendingForPhotoJob = compressImage(file).then((data) => {
+      pendingForPhotoJob = compressImage(file, 640, 0.52).then((data) => {
         pendingForPhoto = data;
         if (data) $("#add-for-preview").src = data;
         return data;
@@ -1433,7 +1651,7 @@
       $("#edit-clear-photo").checked = false;
       showLocalPreview(file, $("#edit-photo-preview"), $("#edit-photo-preview-wrap"));
       pendingEditPhoto = null;
-      pendingEditPhotoJob = compressImage(file).then((data) => {
+      pendingEditPhotoJob = compressImage(file, 640, 0.52).then((data) => {
         pendingEditPhoto = data;
         if (data) $("#edit-photo-preview").src = data;
         return data;
