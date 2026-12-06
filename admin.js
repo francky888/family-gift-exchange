@@ -18,9 +18,12 @@
 
   const ROOM = roomFromUrl();
   const API = `https://mantledb.sh/v2/xmas-fc-${ROOM}/state`;
+  const AVATAR_API = `https://mantledb.sh/v2/xmas-fc-${ROOM}/avatars`;
 
   let state = null;
   let adminSession = null;
+  let avatars = { byId: {}, updatedAt: 0 };
+  let avatarTargetId = null;
 
   function toast(msg) {
     const el = $("#toast");
@@ -68,6 +71,57 @@
     s.updatedAt = Date.now();
     const res = await fetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(s) });
     if (!res.ok) throw new Error("put");
+  }
+
+  async function fetchAvatars() {
+    try {
+      const res = await fetch(AVATAR_API, { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data && typeof data === "object") {
+        avatars = { byId: data.byId && typeof data.byId === "object" ? data.byId : {}, updatedAt: data.updatedAt || 0 };
+      }
+    } catch (_) {}
+  }
+
+  async function putAvatars(next) {
+    const res = await fetch(AVATAR_API, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(next)
+    });
+    if (!res.ok) throw new Error("avatars");
+    avatars = next;
+  }
+
+  function compressAvatar(file) {
+    return new Promise((resolve, reject) => {
+      if (!file) return resolve(null);
+      if (file.size > 8 * 1024 * 1024) return reject(new Error("Photo too large (max 8MB)"));
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        const side = 200;
+        const scale = Math.min(1, side / Math.max(img.width, img.height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+        URL.revokeObjectURL(url);
+        let q = 0.55, data = canvas.toDataURL("image/jpeg", q);
+        while (data.length > 18000 && q > 0.3) { q -= 0.08; data = canvas.toDataURL("image/jpeg", q); }
+        resolve(data);
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Could not read photo")); };
+      img.src = url;
+    });
+  }
+
+  function initials(name) {
+    if (/^parents$/i.test(name || "")) return "P";
+    const parts = String(name || "").split(/[\s-]+/).filter(Boolean);
+    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+    return String(name || "?").slice(0, 2).toUpperCase();
   }
 
   function ensureShape(raw) {
@@ -182,6 +236,24 @@
     $("#admin-main").hidden = false;
     $("#btn-admin-logout").hidden = false;
     $("#back-app").href = `index.html?room=${encodeURIComponent(ROOM)}`;
+    $("#avatar-file") && $("#avatar-file").addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = "";
+      const id = avatarTargetId;
+      avatarTargetId = null;
+      if (!file || !id) return;
+      try {
+        const data = await compressAvatar(file);
+        await fetchAvatars();
+        const next = { byId: { ...(avatars.byId || {}), [id]: data }, updatedAt: Date.now() };
+        await putAvatars(next);
+        renderMembers();
+        toast("Photo updated");
+      } catch (err) {
+        toast(err.message || "Photo failed");
+      }
+    });
+
     renderMembers();
   }
 
@@ -192,9 +264,18 @@
       const isAdm = state.admin && state.admin.memberId === m.id;
       const url = personalUrl(m.loginToken);
       const note = m.isJoint ? "Joint list for Angeline & Vincent" : (m.code ? `Backup code: ${m.code}` : "Personal link sign-in");
+      const src = avatars.byId && avatars.byId[m.id];
+      const face = src
+        ? `<img src="${escapeHtml(src)}" alt="" />`
+        : `<span class="ini">${escapeHtml(initials(m.name))}</span>`;
+      const faceClass = m.isJoint || /^parents$/i.test(m.name) ? "avatar-face group" : "avatar-face";
       return `<article class="item" data-id="${escapeHtml(m.id)}">
         <div class="item-top">
           <h3>${escapeHtml(m.name)}${isAdm ? " · admin" : ""}</h3>
+        </div>
+        <div class="admin-avatar-row">
+          <span class="${faceClass}">${face}</span>
+          <button type="button" class="btn ghost small" data-act="avatar">${src ? "Change photo" : "Upload photo"}</button>
         </div>
         <p class="notes">${escapeHtml(note)}</p>
         <div class="link-box">${escapeHtml(url)}</div>
@@ -317,6 +398,12 @@
         catch (_) { prompt("Copy this:", text); }
         return;
       }
+      if (btn.dataset.act === "avatar") {
+        if (!id) return;
+        avatarTargetId = id;
+        $("#avatar-file").click();
+        return;
+      }
       if (!id) return;
       if (btn.dataset.act === "remove") removeMember(id);
       if (btn.dataset.act === "edit") {
@@ -331,6 +418,7 @@
     try {
       state = ensureShape(await getState());
       await putState(state);
+      await fetchAvatars();
     } catch (_) {
       toast("Could not load room data");
       state = ensureShape({});

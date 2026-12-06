@@ -20,9 +20,11 @@
 
   const ROOM = roomFromUrl();
   const API = `https://mantledb.sh/v2/xmas-fc-${ROOM}/state`;
+  const AVATAR_API = `https://mantledb.sh/v2/xmas-fc-${ROOM}/avatars`;
 
   let user = null;
   let state = null;
+  let avatars = { byId: {}, updatedAt: 0 };
   let pendingPhoto = null;
   let pollTimer = null;
   let writing = false;
@@ -246,6 +248,30 @@
     if (!res.ok) throw new Error("put " + res.status);
   }
 
+  async function fetchAvatars() {
+    try {
+      const res = await fetch(AVATAR_API, { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data && typeof data === "object") {
+        avatars = {
+          byId: data.byId && typeof data.byId === "object" ? data.byId : {},
+          updatedAt: data.updatedAt || 0
+        };
+      }
+    } catch (_) {}
+  }
+
+  async function putAvatars(next) {
+    const res = await fetch(AVATAR_API, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(next)
+    });
+    if (!res.ok) throw new Error("avatars " + res.status);
+    avatars = next;
+  }
+
   async function initState() {
     let remote = null;
     try { remote = await fetchRemote(); } catch (_) {}
@@ -256,6 +282,7 @@
     state = migrateState(state);
     saveLocal();
     try { await putRemote(state); } catch (_) {}
+    await fetchAvatars();
   }
 
   async function mutate(mutator, { retries = 4 } = {}) {
@@ -309,6 +336,50 @@
       img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Could not read photo")); };
       img.src = url;
     });
+  }
+
+  function compressAvatar(file) {
+    return compressImage(file, 240, 0.62).then((data) => {
+      if (!data) return data;
+      // further shrink for many small faces in one store
+      if (data.length <= 18000) return data;
+      return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement("canvas");
+          const side = 200;
+          const scale = Math.min(1, side / Math.max(img.width, img.height));
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+          let q = 0.55, out = canvas.toDataURL("image/jpeg", q);
+          while (out.length > 18000 && q > 0.3) { q -= 0.08; out = canvas.toDataURL("image/jpeg", q); }
+          resolve(out);
+        };
+        img.src = data;
+      });
+    });
+  }
+
+  function initials(name) {
+    if (/^parents$/i.test(name || "")) return "P";
+    const parts = String(name || "").split(/[\s-]+/).filter(Boolean);
+    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+    return String(name || "?").slice(0, 2).toUpperCase();
+  }
+
+  function avatarInner(member, name) {
+    const id = member && member.id;
+    const src = id && avatars.byId && avatars.byId[id];
+    const label = name || (member && member.name) || "";
+    const group = !!(member && member.isJoint) || /^parents$/i.test(label);
+    if (src) return `<img src="${escapeHtml(src)}" alt="" />`;
+    return `<span class="ini">${escapeHtml(initials(label))}</span>`;
+  }
+
+  function avatarFaceClass(member, name) {
+    const label = name || (member && member.name) || "";
+    return (member && member.isJoint) || /^parents$/i.test(label) ? "avatar-face group" : "avatar-face";
   }
 
   function memberById(id) { return (state.members || []).find((m) => m.id === id); }
@@ -445,7 +516,7 @@
         </div>
         ${it.notes ? `<p class="notes">${escapeHtml(it.notes)}</p>` : ""}
         ${it.link ? `<p class="meta"><a class="linkish" href="${escapeHtml(it.link)}" target="_blank" rel="noopener">Open link</a></p>` : ""}
-        ${it.photo ? `<img class="thumb" src="${escapeHtml(it.photo)}" alt="" />` : ""}
+        ${it.photo ? `<div class="photo-frame"><img class="thumb" src="${escapeHtml(it.photo)}" alt="" /></div>` : ""}
         <div class="actions">
           <button type="button" class="btn ghost small" data-act="edit">Edit</button>
           <button type="button" class="btn ghost small" data-act="toggle-private">${it.private ? "Make public" : "Make private"}</button>
@@ -470,22 +541,36 @@
     return [...byOwner.values()].sort((a, b) => a.ownerName.localeCompare(b.ownerName));
   }
 
+  function defaultPersonKey() {
+    const groups = ownerGroups();
+    const owned = ownedListIds(user);
+    const other = groups.find((g) => !owned.includes(g.ownerId));
+    return (other || groups[0] || {}).key || null;
+  }
+
+  function ensurePersonSelected() {
+    const groups = ownerGroups();
+    if (selectedPersonKey && groups.some((g) => g.key === selectedPersonKey)) return;
+    selectedPersonKey = defaultPersonKey();
+  }
+
   function renderPersonPicker() {
+    ensurePersonSelected();
     const box = $("#person-picker");
     const groups = ownerGroups();
     box.innerHTML = groups.map((g) => {
       const mine = ownedListIds(user).includes(g.ownerId);
-      const pub = g.items.filter((i) => !i.private);
-      const priv = g.items.filter((i) => i.private).length;
-      const open = pub.filter((i) => !isTaken(i)).length;
-      const summary = mine
-        ? `${g.items.length} wish${g.items.length === 1 ? "" : "es"} (yours — open My lists)`
-        : `${open} available · ${pub.length - open} claimed/shared${priv ? ` · ${priv} private` : ""}`;
-      return `<button type="button" class="person-btn" data-person="${escapeHtml(g.key)}">
-        <strong>${escapeHtml(g.ownerName)}${mine ? " · you" : ""}</strong>
-        <span>${escapeHtml(summary)}</span>
+      const m = memberById(g.ownerId);
+      const sel = g.key === selectedPersonKey;
+      return `<button type="button" class="avatar-btn ${sel ? "selected" : ""} ${mine ? "mine" : ""}" data-person="${escapeHtml(g.key)}" role="option" aria-selected="${sel ? "true" : "false"}">
+        <span class="${avatarFaceClass(m, g.ownerName)}">${avatarInner(m, g.ownerName)}</span>
+        <span class="aname">${escapeHtml(g.ownerName)}${mine ? " · you" : ""}</span>
       </button>`;
     }).join("");
+    const selectedBtn = box.querySelector(".avatar-btn.selected");
+    if (selectedBtn && typeof selectedBtn.scrollIntoView === "function") {
+      selectedBtn.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
+    }
   }
 
   function renderPersonList(key) {
@@ -521,7 +606,7 @@
         <div class="item-top"><h3>${escapeHtml(it.name)}</h3><span class="badge ${st.cls}">${escapeHtml(st.text)}</span></div>
         ${it.notes ? `<p class="notes">${escapeHtml(it.notes)}</p>` : ""}
         ${it.link ? `<p class="meta"><a class="linkish" href="${escapeHtml(it.link)}" target="_blank" rel="noopener">Open link</a></p>` : ""}
-        ${it.photo ? `<img class="thumb" src="${escapeHtml(it.photo)}" alt="" />` : ""}
+        ${it.photo ? `<div class="photo-frame"><img class="thumb" src="${escapeHtml(it.photo)}" alt="" /></div>` : ""}
         <div class="actions">${actions}</div>
       </article>`;
     }).join("");
@@ -531,15 +616,11 @@
   }
 
   function renderFamily() {
-    if (selectedPersonKey) {
-      $("#person-picker").hidden = true;
-      $("#person-list-view").hidden = false;
-      renderPersonList(selectedPersonKey);
-    } else {
-      $("#person-picker").hidden = false;
-      $("#person-list-view").hidden = true;
-      renderPersonPicker();
-    }
+    ensurePersonSelected();
+    const view = $("#person-list-view");
+    if (view) view.hidden = false;
+    renderPersonPicker();
+    if (selectedPersonKey) renderPersonList(selectedPersonKey);
   }
 
   function isAdminUser() {
@@ -549,6 +630,12 @@
   function render() {
     if (!user || !state) return;
     $("#display-name").textContent = user.name;
+    const ownFace = $("#own-avatar-face");
+    if (ownFace) {
+      const me = memberById(user.memberId);
+      ownFace.className = avatarFaceClass(me, user.name);
+      ownFace.innerHTML = avatarInner(me, user.name);
+    }
     $("#btn-share-link").hidden = false;
     $("#btn-logout").hidden = false;
     $("#link-admin").hidden = !isAdminUser();
@@ -766,13 +853,17 @@
     if (writing || !user) return;
     try {
       const remote = migrateState(await fetchRemote());
+      await fetchAvatars();
       if (remote.updatedAt && state && remote.updatedAt !== state.updatedAt) {
         state = remote; saveLocal();
         const ok = validateSession(user);
         if (!ok) { clearUser(); showLogin(); toast("Signed out — member removed or link changed"); return; }
         user = ok;
         render(); setSync("Updated just now");
-      } else setSync("Up to date");
+      } else {
+        render();
+        setSync("Up to date");
+      }
     } catch (_) { setSync("Offline · showing this phone’s copy"); }
   }
 
@@ -785,7 +876,11 @@
       const tab = btn.dataset.tab;
       $("#panel-mine").hidden = tab !== "mine";
       $("#panel-family").hidden = tab !== "family";
-      if (tab === "family") { selectedPersonKey = null; renderFamily(); }
+      if (tab === "family") {
+        const owned = ownedListIds(user);
+        if (!selectedPersonKey || owned.includes(selectedPersonKey)) selectedPersonKey = defaultPersonKey();
+        renderFamily();
+      }
     }));
 
     $("#item-photo").addEventListener("change", async (e) => {
@@ -813,12 +908,30 @@
       try { await navigator.clipboard.writeText(url); toast("Family link copied"); }
       catch (_) { prompt("Copy this link:", url); }
     });
-    $("#btn-back-people").addEventListener("click", () => { selectedPersonKey = null; renderFamily(); });
     $("#my-list-switcher").addEventListener("click", (e) => {
       const btn = e.target.closest("[data-owner]");
       if (!btn) return;
       activeOwnerId = btn.dataset.owner;
       renderMyItems();
+    });
+    async function saveOwnAvatar(file) {
+      if (!file || !user) return;
+      try {
+        const data = await compressAvatar(file);
+        await fetchAvatars();
+        const next = { byId: { ...(avatars.byId || {}), [user.memberId]: data }, updatedAt: Date.now() };
+        await putAvatars(next);
+        render();
+        toast("Photo updated");
+      } catch (err) {
+        toast(err.message || "Photo failed");
+      }
+    }
+    $("#btn-own-avatar") && $("#btn-own-avatar").addEventListener("click", () => $("#own-avatar-file").click());
+    $("#own-avatar-file") && $("#own-avatar-file").addEventListener("change", (e) => {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = "";
+      saveOwnAvatar(file);
     });
     $("#person-picker").addEventListener("click", (e) => {
       const btn = e.target.closest("[data-person]");

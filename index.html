@@ -41,9 +41,14 @@
 
     <section id="screen-main" hidden>
       <div class="whoami">
+        <button type="button" id="btn-own-avatar" class="whoami-avatar" title="Change your photo">
+          <span id="own-avatar-face" class="avatar-face"></span>
+        </button>
+        <input id="own-avatar-file" type="file" accept="image/*" hidden />
         <div>
           <span class="muted">Signed in as</span>
           <strong id="display-name"></strong>
+          <div class="muted tiny">Tap your photo to change it</div>
         </div>
       </div>
 
@@ -74,9 +79,8 @@
       </section>
 
       <section id="panel-family" class="panel" hidden>
-        <div id="person-picker" class="person-picker"></div>
-        <div id="person-list-view" hidden>
-          <button type="button" id="btn-back-people" class="btn ghost back-btn">← All people</button>
+        <div id="person-picker" class="person-scroller" role="listbox" aria-label="Family members"></div>
+        <div id="person-list-view">
           <div id="person-list-body"></div>
         </div>
       </section>
