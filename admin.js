@@ -73,25 +73,64 @@
     if (!res.ok) throw new Error("put");
   }
 
+  function avatarUrl(id) {
+    return `https://mantledb.sh/v2/xmas-fc-${ROOM}/ava/${encodeURIComponent(id)}`;
+  }
+
+  function readAvatarPayload(data) {
+    if (!data) return null;
+    if (typeof data === "string" && data.indexOf("data:image") === 0) return data;
+    if (typeof data === "object" && typeof data.data === "string" && data.data.indexOf("data:image") === 0) return data.data;
+    return null;
+  }
+
   async function fetchAvatars() {
+    const byId = {};
     try {
       const res = await fetch(AVATAR_API, { cache: "no-store" });
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data && typeof data === "object") {
-        avatars = { byId: data.byId && typeof data.byId === "object" ? data.byId : {}, updatedAt: data.updatedAt || 0 };
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data.byId && typeof data.byId === "object") {
+          for (const [id, src] of Object.entries(data.byId)) {
+            const v = readAvatarPayload(src);
+            if (v) byId[id] = v;
+          }
+        }
       }
     } catch (_) {}
+    const ids = new Set(Object.keys(byId));
+    if (state && Array.isArray(state.members)) state.members.forEach((m) => ids.add(m.id));
+    await Promise.all([...ids].map(async (id) => {
+      try {
+        const res = await fetch(avatarUrl(id), { cache: "no-store" });
+        if (!res.ok) return;
+        const v = readAvatarPayload(await res.json());
+        if (v) byId[id] = v;
+      } catch (_) {}
+    }));
+    avatars = { byId, updatedAt: Date.now() };
   }
 
   async function putAvatars(next) {
-    const res = await fetch(AVATAR_API, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(next)
-    });
-    if (!res.ok) throw new Error("avatars");
-    avatars = next;
+    const byId = (next && next.byId) || {};
+    const prev = (avatars && avatars.byId) || {};
+    const changed = Object.keys(byId).filter((id) => byId[id] && byId[id] !== prev[id]);
+    const ids = changed.length ? changed : Object.keys(byId);
+    for (const id of ids) {
+      const data = byId[id];
+      if (!data) continue;
+      const res = await fetch(avatarUrl(id), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ data, updatedAt: Date.now() })
+      });
+      if (!res.ok) {
+        throw new Error(res.status === 413
+          ? "Photo is too large to save — try a smaller photo"
+          : "Could not save photo (" + res.status + ")");
+      }
+    }
+    avatars = { byId: { ...prev, ...byId }, updatedAt: Date.now() };
   }
 
   function compressAvatar(file) {
@@ -109,7 +148,7 @@
         canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
         URL.revokeObjectURL(url);
         let q = 0.55, data = canvas.toDataURL("image/jpeg", q);
-        while (data.length > 18000 && q > 0.3) { q -= 0.08; data = canvas.toDataURL("image/jpeg", q); }
+        while (data.length > 12000 && q > 0.3) { q -= 0.08; data = canvas.toDataURL("image/jpeg", q); }
         resolve(data);
       };
       img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Could not read photo")); };
@@ -138,7 +177,8 @@
       delete m.countryId;
       delete m.placeholder;
       if (!m.loginToken) m.loginToken = makeToken();
-      if (!("code" in m)) m.code = m.code || null;
+      if (!("code" in m) || m.code === "") m.code = m.code || null;
+      if (firstName(m.name) === "Francky" && !m.code) m.code = "8197";
       if (!("isJoint" in m)) m.isJoint = !!m.isJoint;
       if (!("jointOwnerIds" in m)) m.jointOwnerIds = m.jointOwnerIds || null;
     }
@@ -155,6 +195,7 @@
           if (sm.id !== "m-francky") m.id = sm.id;
         }
         if (!m.loginToken) m.loginToken = sm.loginToken;
+        if (!m.code && sm.code) m.code = sm.code;
         if (sm.isJoint) { m.isJoint = true; m.jointOwnerIds = [...sm.jointOwnerIds]; }
         if (sm.isAdmin) m.isAdmin = true;
       }
@@ -236,24 +277,6 @@
     $("#admin-main").hidden = false;
     $("#btn-admin-logout").hidden = false;
     $("#back-app").href = `index.html?room=${encodeURIComponent(ROOM)}`;
-    $("#avatar-file") && $("#avatar-file").addEventListener("change", async (e) => {
-      const file = e.target.files && e.target.files[0];
-      e.target.value = "";
-      const id = avatarTargetId;
-      avatarTargetId = null;
-      if (!file || !id) return;
-      try {
-        const data = await compressAvatar(file);
-        await fetchAvatars();
-        const next = { byId: { ...(avatars.byId || {}), [id]: data }, updatedAt: Date.now() };
-        await putAvatars(next);
-        renderMembers();
-        toast("Photo updated");
-      } catch (err) {
-        toast(err.message || "Photo failed");
-      }
-    });
-
     renderMembers();
   }
 
@@ -318,8 +341,12 @@
       toast("Not the admin name for this room");
       return;
     }
-    if (!adm.code || String(adm.code) !== code) {
-      toast("Wrong admin login code");
+    if (!adm.code) {
+      toast("No admin login code is set — use Francky’s personal link, then open Admin");
+      return;
+    }
+    if (String(adm.code).trim() !== code) {
+      toast("Wrong login code");
       return;
     }
     adminSession = { memberId: adm.id, name: adm.name, loginToken: adm.loginToken };
@@ -346,7 +373,7 @@
       state.members.push(m);
     } else {
       m.name = name;
-      m.code = code;
+      if (code) m.code = code; // keep an existing code if the box is left blank
       if (!m.loginToken) m.loginToken = makeToken();
     }
     if (state.admin.memberId === m.id) state.admin.name = m.name;
@@ -378,6 +405,27 @@
   async function boot() {
     $("#back-app").href = `index.html?room=${encodeURIComponent(ROOM)}`;
     $("#btn-admin-enter").addEventListener("click", onEnter);
+    ["admin-name", "admin-code"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener("keydown", (e) => { if (e.key === "Enter") onEnter(); });
+    });
+    $("#avatar-file") && $("#avatar-file").addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = "";
+      const id = avatarTargetId;
+      avatarTargetId = null;
+      if (!file || !id) return;
+      try {
+        const data = await compressAvatar(file);
+        await fetchAvatars();
+        const next = { byId: { ...(avatars.byId || {}), [id]: data }, updatedAt: Date.now() };
+        await putAvatars(next);
+        renderMembers();
+        toast("Photo updated");
+      } catch (err) {
+        toast(err.message || "Photo failed");
+      }
+    });
     $("#btn-save-member").addEventListener("click", saveMember);
     $("#btn-reset-member").addEventListener("click", resetForm);
     $("#btn-admin-logout").addEventListener("click", () => {

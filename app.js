@@ -125,7 +125,8 @@
       delete m.countryId;
       delete m.placeholder;
       if (!m.loginToken) m.loginToken = makeToken();
-      if (!("code" in m)) m.code = null;
+      if (!("code" in m) || m.code === "") m.code = m.code || null;
+      if (firstName(m.name) === "Francky" && !m.code) m.code = "8197";
       if (!("isJoint" in m)) m.isJoint = false;
       if (!("jointOwnerIds" in m)) m.jointOwnerIds = null;
       if (!("isAdmin" in m)) m.isAdmin = false;
@@ -155,6 +156,8 @@
         m.name = sm.name;
         if (sm.id === "m-jeanluc" || sm.id === "m-william" || sm.id === "m-parents") m.id = sm.id;
         if (!m.loginToken) m.loginToken = sm.loginToken;
+        // Keep live login codes; only fill a missing one from seed (never overwrite with null)
+        if (!m.code && sm.code) m.code = sm.code;
         // Keep existing stable token if present
         if (sm.isJoint) {
           m.isJoint = true;
@@ -248,28 +251,66 @@
     if (!res.ok) throw new Error("put " + res.status);
   }
 
+  function avatarUrl(id) {
+    return `https://mantledb.sh/v2/xmas-fc-${ROOM}/ava/${encodeURIComponent(id)}`;
+  }
+
+  function readAvatarPayload(data) {
+    if (!data) return null;
+    if (typeof data === "string" && data.indexOf("data:image") === 0) return data;
+    if (typeof data === "object" && typeof data.data === "string" && data.data.indexOf("data:image") === 0) return data.data;
+    return null;
+  }
+
   async function fetchAvatars() {
+    const byId = {};
+    // Fallback: older combined store (may be full at the 64KB cap)
     try {
       const res = await fetch(AVATAR_API, { cache: "no-store" });
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data && typeof data === "object") {
-        avatars = {
-          byId: data.byId && typeof data.byId === "object" ? data.byId : {},
-          updatedAt: data.updatedAt || 0
-        };
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data.byId && typeof data.byId === "object") {
+          for (const [id, src] of Object.entries(data.byId)) {
+            const v = readAvatarPayload(src);
+            if (v) byId[id] = v;
+          }
+        }
       }
     } catch (_) {}
+    const ids = new Set(Object.keys(byId));
+    if (state && Array.isArray(state.members)) state.members.forEach((m) => ids.add(m.id));
+    await Promise.all([...ids].map(async (id) => {
+      try {
+        const res = await fetch(avatarUrl(id), { cache: "no-store" });
+        if (!res.ok) return;
+        const v = readAvatarPayload(await res.json());
+        if (v) byId[id] = v;
+      } catch (_) {}
+    }));
+    avatars = { byId, updatedAt: Date.now() };
   }
 
   async function putAvatars(next) {
-    const res = await fetch(AVATAR_API, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(next)
-    });
-    if (!res.ok) throw new Error("avatars " + res.status);
-    avatars = next;
+    // Compatibility wrapper: save each face to its own key so we stay under the 64KB cap
+    const byId = (next && next.byId) || {};
+    const prev = (avatars && avatars.byId) || {};
+    const changed = Object.keys(byId).filter((id) => byId[id] && byId[id] !== prev[id]);
+    const ids = changed.length ? changed : Object.keys(byId);
+    for (const id of ids) {
+      const data = byId[id];
+      if (!data) continue;
+      const res = await fetch(avatarUrl(id), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ data, updatedAt: Date.now() })
+      });
+      if (!res.ok) {
+        throw new Error(res.status === 413
+          ? "Photo is too large to save — try a smaller photo"
+          : "Could not save photo (" + res.status + ")");
+      }
+    }
+    avatars = { byId: { ...prev, ...byId }, updatedAt: Date.now() };
   }
 
   async function initState() {
@@ -342,7 +383,7 @@
     return compressImage(file, 240, 0.62).then((data) => {
       if (!data) return data;
       // further shrink for many small faces in one store
-      if (data.length <= 18000) return data;
+      if (data.length <= 12000) return data;
       return new Promise((resolve) => {
         const img = new Image();
         img.onload = () => {
@@ -353,7 +394,7 @@
           canvas.height = Math.max(1, Math.round(img.height * scale));
           canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
           let q = 0.55, out = canvas.toDataURL("image/jpeg", q);
-          while (out.length > 18000 && q > 0.3) { q -= 0.08; out = canvas.toDataURL("image/jpeg", q); }
+          while (out.length > 12000 && q > 0.3) { q -= 0.08; out = canvas.toDataURL("image/jpeg", q); }
           resolve(out);
         };
         img.src = data;
@@ -664,12 +705,11 @@
     const m = memberByName(name);
     if (!m) { toast("Name not found — ask Francky for your link"); return; }
     if (m.code) {
-      if (!code || String(m.code) !== code) { toast("Wrong login code"); return; }
-    } else if (!code) {
-      toast("Use your personal WhatsApp link, or ask Francky for a code");
-      return;
+      if (!code) { toast("Enter your login code, or use your personal link"); return; }
+      if (String(m.code).trim() !== code) { toast("Wrong login code"); return; }
     } else {
-      toast("No code set for this person — use the personal link");
+      if (!code) { toast("Use your personal WhatsApp link, or ask Francky for a code"); return; }
+      toast("No backup code is set for this person — use the personal link");
       return;
     }
     signInMember(m);
@@ -897,6 +937,11 @@
     });
 
     $("#btn-login").addEventListener("click", onLogin);
+    ["input-name", "input-code"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener("keydown", (e) => { if (e.key === "Enter") onLogin(); });
+    });
+
     $("#form-add").addEventListener("submit", onAdd);
     $("#form-edit").addEventListener("submit", saveEdit);
     $("#btn-edit-cancel").addEventListener("click", () => $("#edit-dialog").close());

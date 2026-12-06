@@ -2,7 +2,7 @@
 window.GIFT_SEED = {
   roomTitle: "Cheung Family Christmas",
   members: [
-    { id: "m-francky", name: "Francky", loginToken: "MfM1FCRoKz6fozxdC9sbPqWq", code: null, isAdmin: true },
+    { id: "m-francky", name: "Francky", loginToken: "MfM1FCRoKz6fozxdC9sbPqWq", code: "8197", isAdmin: true },
     { id: "m-jeanluc", name: "Jean-Luc", loginToken: "OB2ZI5I7VOTQtI4H--gsl41Q", code: null },
     { id: "m-william", name: "William", loginToken: "ZFGrjiRqRAHzXAFPf_k38X_R", code: null },
     { id: "m-panda", name: "Panda", loginToken: "mhEh9zRq2ywG8dU6XhmUZXiz", code: null },
