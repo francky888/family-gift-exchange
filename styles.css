@@ -57,7 +57,12 @@ h2 { margin: 0 0 8px; font-size: 1.12rem; }
 .sub, .hint, .muted, .privacy, .sync { color: var(--muted); }
 .hint { margin: 0 0 14px; font-size: 0.95rem; line-height: 1.4; }
 .privacy { margin-top: 16px; font-size: 0.82rem; line-height: 1.4; }
-.sync { text-align: center; font-size: 0.8rem; margin: 18px 0 0; }
+.sync { text-align: center; font-size: 0.8rem; margin: 0; }
+.sync-row {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
+  gap: 8px; margin: 18px 0 0;
+}
+.sync-row .chip { min-height: 36px; }
 
 .whoami {
   display: flex; align-items: center; gap: 10px;

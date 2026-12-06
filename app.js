@@ -38,6 +38,9 @@
   let formBusy = false;
   let avatarBusy = false;
   let pollTimer = null;
+  let pollBackoffMs = POLL_MS;
+  let pendingPush = false;
+  let syncingNow = false;
   let writing = false;
   let selectedPersonKey = null;
   let activeOwnerId = null; // which owned list is being edited
@@ -259,6 +262,12 @@
 
   async function fetchRemote() {
     const res = await fetch(API, { cache: "no-store" });
+    if (res.status === 404) return null;
+    if (res.status === 429) {
+      const err = new Error("Server is busy — wait a moment and try again");
+      err.code = 429;
+      throw err;
+    }
     if (!res.ok) throw new Error("fetch " + res.status);
     return res.json();
   }
@@ -287,7 +296,11 @@
     });
     if (!res.ok) {
       if (res.status === 413) throw new Error("Photo/list too large to save");
-      if (res.status === 429) throw new Error("Server is busy — wait a moment and try again");
+      if (res.status === 429) {
+        const err = new Error("Server is busy — wait a moment and try again");
+        err.code = 429;
+        throw err;
+      }
       throw new Error("put " + res.status);
     }
   }
@@ -303,24 +316,29 @@
     return null;
   }
 
-  async function fetchAvatars() {
-    const byId = {};
-    // Fallback: older combined store (may be full at the 64KB cap)
-    try {
-      const res = await fetch(AVATAR_API, { cache: "no-store" });
-      if (res.ok) {
-        const data = await res.json();
-        if (data && data.byId && typeof data.byId === "object") {
-          for (const [id, src] of Object.entries(data.byId)) {
-            const v = readAvatarPayload(src);
-            if (v) byId[id] = v;
-          }
-        }
-      }
-    } catch (_) {}
+  async function fetchAvatars({ force = false } = {}) {
+    const byId = { ...((avatars && avatars.byId) || {}) };
     const ids = new Set(Object.keys(byId));
     if (state && Array.isArray(state.members)) state.members.forEach((m) => ids.add(m.id));
-    await Promise.all([...ids].map(async (id) => {
+    const missing = [...ids].filter((id) => force || !byId[id]);
+    if (!missing.length && !force) return;
+    // Combined store only on first load — polling it every 2s trips rate limits.
+    if (force || !Object.keys(byId).length) {
+      try {
+        const res = await fetch(AVATAR_API, { cache: "no-store" });
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.byId && typeof data.byId === "object") {
+            for (const [id, src] of Object.entries(data.byId)) {
+              const v = readAvatarPayload(src);
+              if (v) byId[id] = v;
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    const still = missing.filter((id) => !byId[id]);
+    await Promise.all(still.map(async (id) => {
       try {
         const res = await fetch(avatarUrl(id), { cache: "no-store" });
         if (!res.ok) return;
@@ -489,29 +507,207 @@
     return changed;
   }
 
+  function itemTime(it) {
+    if (!it) return 0;
+    return Math.max(it.updatedAt || 0, it.createdAt || 0, it.claimedAt || 0);
+  }
+
+  function mergeItems(remoteItems, localItems) {
+    const map = new Map();
+    for (const it of remoteItems || []) {
+      if (it && it.id) map.set(it.id, { ...it });
+    }
+    for (const it of localItems || []) {
+      if (!it || !it.id) continue;
+      const cur = map.get(it.id);
+      if (!cur) map.set(it.id, { ...it });
+      else if (itemTime(it) > itemTime(cur)) map.set(it.id, { ...it });
+    }
+    return [...map.values()];
+  }
+
+  function mergeMembers(remoteMembers, localMembers) {
+    const map = new Map();
+    for (const m of remoteMembers || []) {
+      if (m && m.id) map.set(m.id, { ...m });
+    }
+    for (const m of localMembers || []) {
+      if (!m || !m.id) continue;
+      const cur = map.get(m.id);
+      if (!cur) {
+        map.set(m.id, { ...m });
+        continue;
+      }
+      const merged = { ...cur };
+      // Never rotate a live token; only fill a missing one.
+      if (!merged.loginToken && m.loginToken) merged.loginToken = m.loginToken;
+      if (!merged.code && m.code) merged.code = m.code;
+      map.set(m.id, merged);
+    }
+    return [...map.values()];
+  }
+
+  function needsPush(remote, merged) {
+    if (!remote || !merged) return false;
+    const rItems = new Map((remote.items || []).map((i) => [i.id, i]));
+    for (const it of merged.items || []) {
+      if (!it || !it.id) continue;
+      const r = rItems.get(it.id);
+      if (!r) return true;
+      if (itemTime(it) > itemTime(r)) return true;
+    }
+    const rMem = new Set((remote.members || []).map((m) => m.id));
+    if ((merged.members || []).some((m) => m && m.id && !rMem.has(m.id))) return true;
+    return false;
+  }
+
+  function mergeStates(remote, local) {
+    if (!remote) return local ? structuredClone(local) : null;
+    if (!local) return structuredClone(remote);
+    const out = structuredClone(remote);
+    out.members = mergeMembers(remote.members, local.members);
+    out.items = mergeItems(remote.items, local.items);
+    if (needsPush(remote, out)) {
+      out.updatedAt = Math.max(remote.updatedAt || 0, local.updatedAt || 0, Date.now());
+    } else {
+      out.updatedAt = remote.updatedAt || local.updatedAt || Date.now();
+    }
+    return out;
+  }
+
+  function schedulePoll() {
+    clearTimeout(pollTimer);
+    clearInterval(pollTimer);
+    pollTimer = setTimeout(async () => {
+      await poll();
+      schedulePoll();
+    }, pollBackoffMs);
+  }
+
+  function noteBusyOrOffline(err) {
+    const busy = !!(err && (err.code === 429 || /busy|429/i.test(err.message || "")));
+    pollBackoffMs = Math.min(Math.max(pollBackoffMs * 2, 5000), 60000);
+    setSync(
+      busy
+        ? "Server is busy — will retry shortly. This phone’s copy is still shown."
+        : "Can’t reach the shared list. Showing this phone’s copy.",
+      { retry: true }
+    );
+  }
+
+  async function syncWithServer({ reason } = {}) {
+    if (syncingNow) return false;
+    syncingNow = true;
+    if (reason === "retry") setSync("Reconnecting…");
+    try {
+      const raw = await fetchRemote();
+      if (!raw) {
+        // Empty room (404). Do not invent a seed write here unless there is no state at all.
+        syncingNow = false;
+        pollBackoffMs = POLL_MS;
+        setSync("Up to date");
+        return true;
+      }
+      const remote = migrateState(raw);
+      const merged = migrateState(mergeStates(remote, state));
+      // Only write if this phone has items the server lacks or newer field values.
+      // pendingPush alone must not force a PUT of an unchanged merge.
+      const shouldPush = needsPush(remote, merged);
+      state = merged;
+      saveLocal();
+      if (shouldPush) {
+        try {
+          await putRemote(state);
+          pendingPush = false;
+        } catch (err) {
+          pendingPush = true;
+          syncingNow = false;
+          noteBusyOrOffline(err);
+          const ok = validateSession(user);
+          if (user && !ok) { clearUser(); showLogin(); toast("Signed out — member removed or link changed"); return false; }
+          if (ok) user = ok;
+          render({ preserveScroll: true });
+          return false;
+        }
+      } else {
+        pendingPush = false;
+      }
+      pollBackoffMs = POLL_MS;
+      const ok = validateSession(user);
+      if (user && !ok) { clearUser(); showLogin(); toast("Signed out — member removed or link changed"); syncingNow = false; return false; }
+      if (ok) user = ok;
+      // Avatars/photos only on reconnect or missing faces — not every 2s.
+      try { await fetchAvatars({ force: false }); } catch (_) {}
+      try { await fetchItemPhotos(); } catch (_) {}
+      render({ preserveScroll: true });
+      setSync(shouldPush ? "Shared list updated just now" : "Up to date");
+      syncingNow = false;
+      return true;
+    } catch (err) {
+      syncingNow = false;
+      noteBusyOrOffline(err);
+      return false;
+    }
+  }
+
   async function initState() {
     let remote = null;
-    try { remote = await fetchRemote(); } catch (_) {}
+    let fetched = false;
+    try {
+      remote = await fetchRemote();
+      fetched = true;
+    } catch (err) {
+      fetched = false;
+      noteBusyOrOffline(err);
+    }
     const local = loadLocal();
-    if (remote && (remote.seeded || remote.members)) state = migrateState(remote);
-    else if (local) state = migrateState(local);
-    else state = buildSeedState();
+    if (fetched && remote && (remote.seeded || remote.members)) {
+      state = migrateState(mergeStates(migrateState(remote), local && migrateState(local)));
+    } else if (local) {
+      state = migrateState(local);
+    } else {
+      state = buildSeedState();
+    }
     state = migrateState(state);
-    // Gift photos must not live as data URLs inside /state (64KB MantleDB cap).
     const photoMigrated = await migrateInlinePhotosOutOfState();
     saveLocal();
-    const fingerprint = (s) => {
-      if (!s) return "";
-      const copy = structuredClone(s);
-      delete copy.updatedAt;
-      return JSON.stringify(copy);
-    };
-    if (photoMigrated || !remote || fingerprint(state) !== fingerprint(remote)) {
-      state.updatedAt = Date.now();
-      try { await putRemote(state); } catch (_) {}
+    // Never write a phone copy to the server unless we just successfully read it
+    // (read-merge-write). A failed GET + successful PUT could wipe others' items.
+    if (fetched && remote && (remote.seeded || remote.members)) {
+      if (photoMigrated || needsPush(remote, state)) {
+        try {
+          state.updatedAt = Date.now();
+          await putRemote(state);
+          pendingPush = false;
+          pollBackoffMs = POLL_MS;
+          setSync("Up to date");
+        } catch (err) {
+          pendingPush = true;
+          noteBusyOrOffline(err);
+        }
+      } else {
+        pendingPush = false;
+        pollBackoffMs = POLL_MS;
+        setSync("Up to date");
+      }
+    } else if (fetched && !remote) {
+      // Genuine empty room — safe to create from seed or local.
+      try {
+        state.updatedAt = Date.now();
+        await putRemote(state);
+        pendingPush = false;
+        setSync("Up to date");
+      } catch (err) {
+        pendingPush = true;
+        noteBusyOrOffline(err);
+      }
+    } else {
+      pendingPush = true;
     }
-    await fetchAvatars();
-    await fetchItemPhotos();
+    if (fetched) {
+      try { await fetchAvatars({ force: true }); } catch (_) {}
+      try { await fetchItemPhotos(); } catch (_) {}
+    }
   }
 
   async function mutate(mutator, { retries = 4, requireRemote = false } = {}) {
@@ -519,35 +715,50 @@
     setSync("Saving…");
     for (let i = 0; i < retries; i++) {
       try {
-        let base;
-        try { base = migrateState(await fetchRemote()); } catch (_) { base = structuredClone(state); }
+        // Never write unless we just read the shared list — a PUT after a failed GET
+        // can overwrite someone else's newer items with this phone's stale copy.
+        const raw = await fetchRemote();
+        if (!raw || !(raw.seeded || raw.members)) {
+          throw new Error("Shared list is not reachable");
+        }
+        const base = migrateState(mergeStates(migrateState(raw), state));
         const next = mutator(structuredClone(base));
         if (next === false) { writing = false; setSync("Up to date"); return false; }
         next.updatedAt = Date.now();
         await putRemote(next);
-        try { state = migrateState(await fetchRemote()); } catch (_) { state = next; }
+        pendingPush = false;
+        try {
+          const again = await fetchRemote();
+          state = again ? migrateState(mergeStates(migrateState(again), next)) : next;
+        } catch (_) { state = next; }
         saveLocal();
         writing = false;
         setSync("Up to date");
         render({ preserveScroll: true });
         return true;
-      } catch (_) {
-        await new Promise((r) => setTimeout(r, 120 + i * 100));
+      } catch (err) {
+        const busy = !!(err && (err.code === 429 || /busy|429/i.test(err.message || "")));
+        await new Promise((r) => setTimeout(r, (busy ? 800 : 120) + i * (busy ? 400 : 100)));
       }
     }
     if (requireRemote) {
       writing = false;
-      setSync("Could not save");
+      setSync("Could not save", { retry: true });
       return false;
     }
     const next = mutator(structuredClone(state));
-    if (next !== false) { next.updatedAt = Date.now(); state = next; saveLocal(); render({ preserveScroll: true }); }
+    if (next !== false) { next.updatedAt = Date.now(); state = next; saveLocal(); pendingPush = true; render({ preserveScroll: true }); }
     writing = false;
-    setSync("Saved on this phone (sync pending)");
+    setSync("Saved on this phone — will sync when the shared list is reachable.", { retry: true });
     return true;
   }
 
-  function setSync(t) { const el = $("#sync-status"); if (el) el.textContent = t; }
+  function setSync(t, { retry } = {}) {
+    const el = $("#sync-status");
+    if (el) el.textContent = t;
+    const btn = $("#btn-retry-sync");
+    if (btn) btn.hidden = !retry;
+  }
 
   function setUploadStatus(el, busy, text) {
     if (!el) return;
@@ -1506,43 +1717,8 @@
   }
 
   async function poll() {
-    if (writing || avatarBusy || !user) return;
-    try {
-      const remote = migrateState(await fetchRemote());
-      const avBefore = JSON.stringify((avatars && avatars.byId) || {});
-      const phBefore = JSON.stringify((itemPhotos && itemPhotos.byId) || {});
-      await fetchAvatars();
-      const stateChanged = !!(remote && remote.updatedAt && state && remote.updatedAt !== state.updatedAt);
-      if (stateChanged) {
-        state = remote; saveLocal();
-        const ok = validateSession(user);
-        if (!ok) { clearUser(); showLogin(); toast("Signed out — member removed or link changed"); return; }
-        user = ok;
-      }
-      // Opportunistically move any legacy inline photos out of /state.
-      if (state.items.some((it) => isInlineDataPhoto(it.photo))) {
-        const moved = await migrateInlinePhotosOutOfState();
-        if (moved) {
-          try {
-            state.updatedAt = Date.now();
-            await putRemote(state);
-            saveLocal();
-          } catch (_) {}
-        }
-      }
-      await fetchItemPhotos();
-      const avChanged = JSON.stringify((avatars && avatars.byId) || {}) !== avBefore;
-      const phChanged = JSON.stringify((itemPhotos && itemPhotos.byId) || {}) !== phBefore;
-      if (stateChanged) {
-        render({ preserveScroll: true });
-        setSync("Updated just now");
-      } else if (avChanged || phChanged) {
-        render({ preserveScroll: true });
-        setSync("Up to date");
-      } else {
-        setSync("Up to date");
-      }
-    } catch (_) { setSync("Offline · showing this phone’s copy"); }
+    if (writing || avatarBusy || !user || syncingNow) return;
+    await syncWithServer();
   }
 
   async function boot() {
@@ -1728,6 +1904,21 @@
     $("#added-for-items").addEventListener("click", onItemAct);
     $("#person-list-body").addEventListener("click", onItemAct);
 
+    const retryBtn = $("#btn-retry-sync");
+    if (retryBtn) {
+      retryBtn.addEventListener("click", async () => {
+        if (writing || syncingNow) return;
+        pollBackoffMs = POLL_MS;
+        await syncWithServer({ reason: "retry" });
+        schedulePoll();
+      });
+    }
+    window.addEventListener("online", () => {
+      if (writing || syncingNow) return;
+      pollBackoffMs = POLL_MS;
+      syncWithServer({ reason: "retry" }).then(() => schedulePoll());
+    });
+
     setSync("Loading…");
     await initState();
 
@@ -1738,8 +1929,7 @@
       const m = state.members.find((x) => x.loginToken === loginTok);
       if (m) {
         signInMember(m, { cleanUrl: true });
-        clearInterval(pollTimer);
-        pollTimer = setInterval(poll, POLL_MS);
+        schedulePoll();
         return;
       }
       toast("Login link not recognised");
@@ -1758,8 +1948,7 @@
       }
     } catch (_) { showLogin(); }
 
-    clearInterval(pollTimer);
-    pollTimer = setInterval(poll, POLL_MS);
+    schedulePoll();
   }
 
   boot();
