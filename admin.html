@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#8b1e2d" />
+  <title>Admin · Family Gift Exchange</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app">
+    <header class="top">
+      <div class="brand">
+        <span class="tree" aria-hidden="true">🎄</span>
+        <div>
+          <h1>Room admin</h1>
+          <p class="sub">Add family phones, names & login codes</p>
+        </div>
+      </div>
+      <a class="btn ghost small" id="back-app" href="index.html">← Gift lists</a>
+    </header>
+
+    <section id="admin-gate" class="card">
+      <h2 id="gate-title">Admin access</h2>
+      <p class="hint" id="gate-hint">Sign in with the room admin phone and login code.</p>
+      <div id="setup-block" hidden>
+        <p class="hint">First-time setup: choose Francky’s phone and a login code. This locks admin to that phone.</p>
+      </div>
+      <label class="field"><span>Country</span><select id="admin-country" class="country-select"></select></label>
+      <label class="field"><span>Phone</span>
+        <div class="phone-row"><span id="admin-dial" class="dial-badge">+852</span>
+          <input id="admin-phone" type="tel" inputmode="tel" maxlength="16" placeholder="Mobile number" />
+        </div>
+      </label>
+      <label class="field" id="admin-name-field" hidden><span>Display name</span>
+        <input id="admin-name" maxlength="40" placeholder="Francky" value="Francky" />
+      </label>
+      <label class="field"><span>Login code</span>
+        <input id="admin-code" type="text" maxlength="32" placeholder="Choose or enter code" />
+      </label>
+      <button type="button" id="btn-admin-enter" class="btn primary">Continue</button>
+      <p class="privacy">Codes are stored in the shared family room data. Fine for a family gate — not bank security.</p>
+    </section>
+
+    <section id="admin-main" hidden>
+      <div class="card thin whoami">
+        <div><span class="muted">Admin</span> <strong id="admin-who"></strong></div>
+        <button type="button" id="btn-admin-logout" class="btn ghost small">Lock</button>
+      </div>
+
+      <div class="card">
+        <h2>Add / update member</h2>
+        <input type="hidden" id="edit-member-id" />
+        <label class="field"><span>Country</span><select id="mem-country" class="country-select"></select></label>
+        <label class="field"><span>Phone</span>
+          <div class="phone-row"><span id="mem-dial" class="dial-badge">+852</span>
+            <input id="mem-phone" type="tel" inputmode="tel" maxlength="16" />
+          </div>
+        </label>
+        <label class="field"><span>Display name</span><input id="mem-name" maxlength="40" placeholder="e.g. Nicole" /></label>
+        <label class="field"><span>Login code</span><input id="mem-code" maxlength="32" placeholder="Family code" /></label>
+        <div class="row">
+          <button type="button" id="btn-save-member" class="btn primary">Save member</button>
+          <button type="button" id="btn-reset-member" class="btn ghost">Clear</button>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:12px">
+        <h2>Registered members</h2>
+        <div id="member-table" class="items"></div>
+      </div>
+    </section>
+  </div>
+  <div id="toast" class="toast" hidden></div>
+  <script src="seed.js"></script>
+  <script src="admin.js"></script>
+</body>
+</html>

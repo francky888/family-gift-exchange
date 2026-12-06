@@ -17,26 +17,35 @@
           <p class="sub">Cheung family · keep gifts a surprise</p>
         </div>
       </div>
-      <button type="button" id="btn-share" class="btn ghost" hidden>Copy share link</button>
+      <div class="header-actions">
+        <button type="button" id="btn-share-link" class="btn ghost small" hidden>Copy link</button>
+        <a id="link-admin" class="btn ghost small" href="admin.html" hidden>Admin</a>
+      </div>
     </header>
 
-    <!-- Screen 1: phone login -->
     <section id="screen-login" class="card">
-      <h2>Sign in with your phone</h2>
-      <p class="hint">Enter your mobile number to join. No SMS code for now — we’ll lock numbers later. Same shared link for the whole family.</p>
+      <h2>Family login</h2>
+      <p class="hint">Use the phone number and login code Francky gave you.</p>
+      <label class="field">
+        <span>Country</span>
+        <select id="login-country" class="country-select" aria-label="Country code"></select>
+      </label>
       <label class="field">
         <span>Phone number</span>
-        <input id="input-phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+852 … / +1 …" maxlength="24" />
+        <div class="phone-row">
+          <span id="login-dial" class="dial-badge">+852</span>
+          <input id="input-phone" type="tel" inputmode="tel" autocomplete="tel-national" placeholder="Mobile number" maxlength="16" />
+        </div>
       </label>
       <label class="field">
-        <span>Display name</span>
-        <input id="input-name" type="text" maxlength="40" autocomplete="name" placeholder="e.g. Francky, Nicole, Jean-Luc…" />
+        <span>Login code</span>
+        <input id="input-code" type="text" inputmode="text" autocomplete="one-time-code" placeholder="Code from Francky" maxlength="32" />
       </label>
-      <button type="button" id="btn-login" class="btn primary">Continue</button>
-      <p class="privacy">Simple shared family page — anyone with the link can open it. Not a locked account. Private wishes stay hidden from others.</p>
+      <button type="button" id="btn-login" class="btn primary">Sign in</button>
+      <p id="login-open-note" class="privacy" hidden>Room setup not finished yet — Francky can open Admin to register family phones and codes.</p>
+      <p class="privacy">Simple shared family page. Private wishes stay hidden. Not bank-grade security.</p>
     </section>
 
-    <!-- Screens 2 & 3 -->
     <section id="screen-main" hidden>
       <div class="whoami card thin">
         <div>
@@ -55,32 +64,17 @@
       <section id="panel-mine" class="panel">
         <div class="card">
           <h2>My wish list</h2>
-          <p class="hint">Add public or private wishes. You always see your own private items. You won’t see who claimed your gifts.</p>
+          <p class="hint">You always see your private items. You won’t see who claimed or shared your gifts.</p>
           <form id="form-add" class="add-form">
-            <label class="field">
-              <span>Gift idea <em>*</em></span>
-              <input id="item-name" required maxlength="160" placeholder="Add your first wish" />
-            </label>
-            <label class="field">
-              <span>Notes (size, colour…)</span>
-              <input id="item-notes" maxlength="240" placeholder="Optional" />
-            </label>
-            <label class="field">
-              <span>Link</span>
-              <input id="item-link" type="url" maxlength="500" placeholder="https://…" />
-            </label>
-            <label class="field">
-              <span>Photo (optional, compressed on your phone)</span>
-              <input id="item-photo" type="file" accept="image/*" />
-            </label>
+            <label class="field"><span>Gift idea <em>*</em></span><input id="item-name" required maxlength="160" placeholder="Add your first wish" /></label>
+            <label class="field"><span>Notes</span><input id="item-notes" maxlength="240" placeholder="Optional" /></label>
+            <label class="field"><span>Link</span><input id="item-link" type="url" maxlength="500" placeholder="https://…" /></label>
+            <label class="field"><span>Photo</span><input id="item-photo" type="file" accept="image/*" /></label>
             <div id="photo-preview-wrap" class="photo-preview" hidden>
               <img id="photo-preview" alt="Preview" />
               <button type="button" id="btn-clear-photo" class="btn ghost small">Remove photo</button>
             </div>
-            <label class="check">
-              <input type="checkbox" id="item-private" />
-              <span>Private — others only see “1 private item”, not the details</span>
-            </label>
+            <label class="check"><input type="checkbox" id="item-private" /><span>Private — others only see a private count</span></label>
             <button type="submit" class="btn primary">Add to my list</button>
           </form>
           <div id="my-items" class="items"></div>
@@ -88,7 +82,11 @@
       </section>
 
       <section id="panel-family" class="panel" hidden>
-        <div id="family-lists" class="family"></div>
+        <div id="person-picker" class="person-picker"></div>
+        <div id="person-list-view" hidden>
+          <button type="button" id="btn-back-people" class="btn ghost back-btn">← All people</button>
+          <div id="person-list-body"></div>
+        </div>
       </section>
 
       <p id="sync-status" class="sync" aria-live="polite">Ready</p>
@@ -99,33 +97,28 @@
     <form method="dialog" id="form-edit" class="card dialog-card">
       <h2>Edit wish</h2>
       <input type="hidden" id="edit-id" />
-      <label class="field">
-        <span>Gift idea <em>*</em></span>
-        <input id="edit-name" required maxlength="160" />
-      </label>
-      <label class="field">
-        <span>Notes</span>
-        <input id="edit-notes" maxlength="240" />
-      </label>
-      <label class="field">
-        <span>Link</span>
-        <input id="edit-link" type="url" maxlength="500" />
-      </label>
-      <label class="field">
-        <span>Replace photo</span>
-        <input id="edit-photo" type="file" accept="image/*" />
-      </label>
-      <label class="check">
-        <input type="checkbox" id="edit-clear-photo" />
-        <span>Remove existing photo</span>
-      </label>
-      <label class="check">
-        <input type="checkbox" id="edit-private" />
-        <span>Private item</span>
-      </label>
+      <label class="field"><span>Gift idea <em>*</em></span><input id="edit-name" required maxlength="160" /></label>
+      <label class="field"><span>Notes</span><input id="edit-notes" maxlength="240" /></label>
+      <label class="field"><span>Link</span><input id="edit-link" type="url" maxlength="500" /></label>
+      <label class="field"><span>Replace photo</span><input id="edit-photo" type="file" accept="image/*" /></label>
+      <label class="check"><input type="checkbox" id="edit-clear-photo" /><span>Remove existing photo</span></label>
+      <label class="check"><input type="checkbox" id="edit-private" /><span>Private item</span></label>
       <div class="row">
         <button type="submit" class="btn primary">Save</button>
         <button type="button" id="btn-edit-cancel" class="btn ghost">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="share-dialog">
+    <form method="dialog" id="form-share" class="card dialog-card">
+      <h2>Share this gift</h2>
+      <p class="hint">Pick who will buy it together with you. The recipient won’t see names.</p>
+      <input type="hidden" id="share-item-id" />
+      <div id="share-member-list" class="share-members"></div>
+      <div class="row">
+        <button type="submit" class="btn primary">Save share</button>
+        <button type="button" id="btn-share-cancel" class="btn ghost">Cancel</button>
       </div>
     </form>
   </dialog>
