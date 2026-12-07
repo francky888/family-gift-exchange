@@ -105,7 +105,8 @@ function mergeStates(existing, incoming) {
   if (!incoming) return structuredClone(existing);
   // Base on existing (server truth), merge in client deltas with LWW per item.
   const out = structuredClone(existing);
-  out.members = mergeMembers(existing.members, incoming.members);
+  const removedMembers = new Set(existing.removedMemberIds || []);
+  out.members = mergeMembers(existing.members, incoming.members).filter((member) => !removedMembers.has(member.id));
   out.items = mergeItems(existing.members ? existing.items : existing.items, incoming.items);
   // Prefer newer admin only if present
   if (incoming.admin && incoming.admin.memberId) out.admin = incoming.admin;

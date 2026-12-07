@@ -138,6 +138,7 @@
       version: 4,
       seeded: true,
       admin: null,
+      removedMemberIds: Array.isArray(raw.removedMemberIds) ? raw.removedMemberIds : [],
       members: Array.isArray(raw.members) ? raw.members.map((m) => ({ ...m })) : [],
       items: Array.isArray(raw.items) ? raw.items.map((i) => ({ ...i })) : [],
       updatedAt: raw.updatedAt || Date.now()
@@ -584,7 +585,8 @@
     if (!remote) return local ? structuredClone(local) : null;
     if (!local) return structuredClone(remote);
     const out = structuredClone(remote);
-    out.members = mergeMembers(remote.members, local.members);
+    const removedMembers = new Set(remote.removedMemberIds || []);
+    out.members = mergeMembers(remote.members, local.members).filter((member) => !removedMembers.has(member.id));
     out.items = mergeItems(remote.items, local.items);
     if (needsPush(remote, out)) {
       out.updatedAt = Math.max(remote.updatedAt || 0, local.updatedAt || 0, Date.now());
