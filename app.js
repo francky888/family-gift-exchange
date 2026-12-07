@@ -274,7 +274,8 @@
   let lastStateEtag = null;
   async function fetchRemote({ force = false } = {}) {
     const headers = {};
-    if (!force && lastStateEtag) headers["If-None-Match"] = lastStateEtag;
+    // pendingPush must not use 304 — otherwise local-only wishes never flush.
+    if (!force && !pendingPush && lastStateEtag) headers["If-None-Match"] = lastStateEtag;
     const res = await fetch(API, { cache: "no-store", headers });
     if (res.status === 304) return undefined; // unchanged
     if (res.status === 404) return null;
@@ -303,7 +304,8 @@
       }
     }
     const body = JSON.stringify(next);
-    if (body.length > 60000) {
+    // Zo-backed store is not MantleDB 64KB doc cap; keep a generous guard only.
+    if (body.length > 500000) {
       throw new Error("List data is too large to save — remove a large photo and try again");
     }
     const res = await fetch(API, {
@@ -617,13 +619,19 @@
     syncingNow = true;
     if (reason === "retry") setSync("Reconnecting…");
     try {
-      const raw = await fetchRemote();
+      let raw = await fetchRemote({ force: reason === "retry" || pendingPush });
       if (raw === undefined) {
-        // HTTP 304 — shared list unchanged
-        syncingNow = false;
-        pollBackoffMs = POLL_MS;
-        setSync("Up to date");
-        return true;
+        // HTTP 304 — shared list unchanged on the server.
+        // If this phone still has unsent local changes, force a full fetch+merge+push.
+        if (pendingPush) {
+          raw = await fetchRemote({ force: true });
+          if (raw === undefined) raw = null;
+        } else {
+          syncingNow = false;
+          pollBackoffMs = POLL_MS;
+          setSync("Up to date");
+          return true;
+        }
       }
       if (raw === null) {
         // Empty room (404). Do not invent a seed write here unless there is no state at all.
@@ -771,15 +779,23 @@
         await new Promise((r) => setTimeout(r, (busy ? 800 : 120) + i * (busy ? 400 : 100)));
       }
     }
-    if (requireRemote) {
-      writing = false;
-      setSync("Could not save", { retry: true });
-      return false;
-    }
+    // Remote save failed. Keep a local copy so own-list wishes are not discarded
+    // (claims already used this path; add-wish used to return false and lose the item).
     const next = mutator(structuredClone(state));
-    if (next !== false) { next.updatedAt = Date.now(); state = next; saveLocal(); pendingPush = true; render({ preserveScroll: true }); }
+    if (next !== false) {
+      next.updatedAt = Date.now();
+      state = next;
+      saveLocal();
+      pendingPush = true;
+      lastStateEtag = null; // next sync must not 304-skip the flush
+      render({ preserveScroll: true });
+    }
     writing = false;
     setSync("Saved on this phone — will sync when the shared list is reachable.", { retry: true });
+    if (requireRemote) {
+      // Caller may toast a connection warning; item is retained locally for merge/push.
+      return "local";
+    }
     return true;
   }
 
@@ -1481,7 +1497,8 @@
       revokePreviews();
       setFormBusy(sheet, false);
       closeAddSheet();
-      toast(photo ? "Photo uploaded" : "Wish added");
+      if (ok === "local") toast("Saved on this phone — tap Try now if it doesn’t appear for others yet");
+      else toast(photo ? "Photo uploaded" : "Wish added");
     } catch (err) {
       setFormBusy(sheet, false);
       toast(err.message || "Could not save. Try again.");
@@ -1551,7 +1568,8 @@
       revokePreviews();
       setFormBusy(sheet, false);
       closeAddSheet();
-      toast(photo ? "Photo uploaded" : "Added for " + (owner ? owner.name : g.ownerName));
+      if (ok === "local") toast("Saved on this phone — tap Try now if it doesn’t appear for others yet");
+      else toast(photo ? "Photo uploaded" : "Added for " + (owner ? owner.name : g.ownerName));
     } catch (err) {
       setFormBusy(sheet, false);
       toast(err.message || "Could not save. Try again.");
