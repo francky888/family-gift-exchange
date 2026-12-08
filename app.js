@@ -38,12 +38,6 @@
   let state = null;
   let avatars = { byId: {}, updatedAt: 0 };
   let itemPhotos = { byId: {}, updatedAt: 0 };
-  let pendingPhoto = null;
-  let pendingForPhoto = null;
-  let pendingPhotoJob = null;
-  let pendingForPhotoJob = null;
-  let pendingEditPhoto = null;
-  let pendingEditPhotoJob = null;
   let previewUrls = [];
   let sheetScroll = null;
   let formBusy = false;
@@ -138,6 +132,7 @@
       version: 4,
       seeded: true,
       admin: null,
+      removedItemIds: Array.isArray(raw.removedItemIds) ? raw.removedItemIds : [],
       removedMemberIds: Array.isArray(raw.removedMemberIds) ? raw.removedMemberIds : [],
       members: Array.isArray(raw.members) ? raw.members.map((m) => ({ ...m })) : [],
       items: Array.isArray(raw.items) ? raw.items.map((i) => ({ ...i })) : [],
@@ -209,6 +204,8 @@
     }
 
     // Items: keep claims/shares/photos/privacy; fix owner names; drop ownerPhone
+    const removedItems = new Set(s.removedItemIds);
+    s.items = s.items.filter((item) => !removedItems.has(item.id));
     const byId = new Map(s.items.map((i) => [i.id, i]));
     for (const it of s.items) {
       delete it.ownerPhone;
@@ -235,6 +232,7 @@
     }
 
     for (const it of seed.items) {
+      if (removedItems.has(it.id)) continue;
       if (!byId.has(it.id)) {
         s.items.push({ ...it });
       } else {
@@ -569,6 +567,8 @@
 
   function needsPush(remote, merged) {
     if (!remote || !merged) return false;
+    const removedRemote = new Set(remote.removedItemIds || []);
+    if ((merged.removedItemIds || []).some((id) => !removedRemote.has(id))) return true;
     const rItems = new Map((remote.items || []).map((i) => [i.id, i]));
     for (const it of merged.items || []) {
       if (!it || !it.id) continue;
@@ -587,7 +587,9 @@
     const out = structuredClone(remote);
     const removedMembers = new Set(remote.removedMemberIds || []);
     out.members = mergeMembers(remote.members, local.members).filter((member) => !removedMembers.has(member.id));
-    out.items = mergeItems(remote.items, local.items);
+    const removedItems = new Set([...(remote.removedItemIds || []), ...(local.removedItemIds || [])]);
+    out.removedItemIds = [...removedItems];
+    out.items = mergeItems(remote.items, local.items).filter((item) => !removedItems.has(item.id));
     if (needsPush(remote, out)) {
       out.updatedAt = Math.max(remote.updatedAt || 0, local.updatedAt || 0, Date.now());
     } else {
@@ -839,12 +841,6 @@
       try { URL.revokeObjectURL(url); } catch (_) {}
     }
     previewUrls = [];
-  }
-
-  async function waitPhotoJob(job, fallback) {
-    if (!job) return fallback;
-    try { return await job; }
-    catch (err) { throw err; }
   }
 
   function compressImage(file) {
@@ -1451,14 +1447,10 @@
     const owner = memberById(ownerId);
     if (!ownedListIds(user).includes(ownerId)) { toast("You can’t edit that list"); return; }
     const sheet = $("#add-dialog");
-    const hasPhoto = !!($("#item-photo").files && $("#item-photo").files[0]) || !!pendingPhoto || !!pendingPhotoJob;
-    setFormBusy(sheet, true, hasPhoto ? "Preparing photo…" : "Saving…");
+    const file = $("#item-photo").files?.[0];
+    setFormBusy(sheet, true, file ? "Preparing photo…" : "Saving…");
     try {
-      if (pendingPhotoJob) {
-        pendingPhoto = await waitPhotoJob(pendingPhotoJob, pendingPhoto);
-        pendingPhotoJob = null;
-      }
-      let photoData = pendingPhoto;
+      const photoData = file ? await compressImage(file) : null;
       const itemId = uid("i");
       let photo = null;
       if (photoData) {
@@ -1493,8 +1485,6 @@
         return;
       }
       $("#form-add").reset();
-      pendingPhoto = null;
-      pendingPhotoJob = null;
       $("#photo-preview-wrap").hidden = true;
       revokePreviews();
       setFormBusy(sheet, false);
@@ -1520,14 +1510,10 @@
     }
     const owner = memberById(g.ownerId);
     const sheet = $("#add-dialog");
-    const hasPhoto = !!($("#add-for-photo").files && $("#add-for-photo").files[0]) || !!pendingForPhoto || !!pendingForPhotoJob;
-    setFormBusy(sheet, true, hasPhoto ? "Preparing photo…" : "Saving…");
+    const file = $("#add-for-photo").files?.[0];
+    setFormBusy(sheet, true, file ? "Preparing photo…" : "Saving…");
     try {
-      if (pendingForPhotoJob) {
-        pendingForPhoto = await waitPhotoJob(pendingForPhotoJob, pendingForPhoto);
-        pendingForPhotoJob = null;
-      }
-      let photoData = pendingForPhoto;
+      const photoData = file ? await compressImage(file) : null;
       const itemId = uid("i");
       let photo = null;
       if (photoData) {
@@ -1564,8 +1550,6 @@
         return;
       }
       $("#form-add-for").reset();
-      pendingForPhoto = null;
-      pendingForPhotoJob = null;
       $("#add-for-preview-wrap").hidden = true;
       revokePreviews();
       setFormBusy(sheet, false);
@@ -1661,16 +1645,13 @@
 
   async function deleteItem(id) {
     if (!confirm("Remove this wish?")) return;
-    const existing = state.items.find((x) => x.id === id);
-    const ok = await mutate((s) => {
+    await mutate((s) => {
       const it = s.items.find((x) => x.id === id);
       if (!it || !canManageItem(it)) return false;
+      s.removedItemIds = [...(s.removedItemIds || []), id];
       s.items = s.items.filter((x) => x.id !== id);
       return s;
     });
-    if (ok && existing && (isMantlePhotoRef(existing.photo) || isInlineDataPhoto(existing.photo))) {
-      try { await deleteItemPhoto(id); } catch (_) {}
-    }
   }
 
   async function togglePrivate(id) {
@@ -1699,8 +1680,6 @@
     }
     $("#edit-clear-photo").checked = false;
     $("#edit-photo").value = "";
-    pendingEditPhoto = null;
-    pendingEditPhotoJob = null;
     const wrap = $("#edit-photo-preview-wrap");
     if (wrap) wrap.hidden = true;
     if ($("#edit-photo-preview")) $("#edit-photo-preview").removeAttribute("src");
@@ -1716,15 +1695,9 @@
     if (!name) return;
     const dlg = $("#edit-dialog");
     const file = $("#edit-photo").files && $("#edit-photo").files[0];
-    const hasPhoto = !!file || !!pendingEditPhoto || !!pendingEditPhotoJob;
-    setFormBusy(dlg, true, hasPhoto ? "Preparing photo…" : "Saving…");
+    setFormBusy(dlg, true, file ? "Preparing photo…" : "Saving…");
     try {
-      if (pendingEditPhotoJob) {
-        pendingEditPhoto = await waitPhotoJob(pendingEditPhotoJob, pendingEditPhoto);
-        pendingEditPhotoJob = null;
-      }
-      let newPhotoData = pendingEditPhoto;
-      if (!newPhotoData && file) newPhotoData = await compressImage(file);
+      const newPhotoData = file ? await compressImage(file) : null;
       let newPhotoRef = null;
       const clearPhoto = $("#edit-clear-photo").checked;
       if (newPhotoData) {
@@ -1755,8 +1728,6 @@
         toast("Could not save. Check your connection and try again.");
         return;
       }
-      pendingEditPhoto = null;
-      pendingEditPhotoJob = null;
       setFormBusy(dlg, false);
       $("#edit-dialog").close();
       toast(newPhotoRef ? "Photo uploaded" : "Saved");
@@ -1787,20 +1758,9 @@
       const file = e.target.files && e.target.files[0];
       if (!file) return;
       showLocalPreview(file, $("#photo-preview"), $("#photo-preview-wrap"));
-      pendingPhoto = null;
-      pendingPhotoJob = compressImage(file).then((data) => {
-        pendingPhoto = data;
-        if (data) $("#photo-preview").src = data;
-        return data;
-      }).catch((err) => {
-        pendingPhoto = null;
-        pendingPhotoJob = null;
-        toast(err.message || "Photo failed");
-        throw err;
-      });
     });
     $("#btn-clear-photo").addEventListener("click", () => {
-      pendingPhoto = null; pendingPhotoJob = null; $("#item-photo").value = ""; $("#photo-preview-wrap").hidden = true;
+      $("#item-photo").value = ""; $("#photo-preview-wrap").hidden = true;
     });
 
     $("#btn-login").addEventListener("click", onLogin);
@@ -1813,37 +1773,15 @@
       const file = e.target.files && e.target.files[0];
       if (!file) return;
       showLocalPreview(file, $("#add-for-preview"), $("#add-for-preview-wrap"));
-      pendingForPhoto = null;
-      pendingForPhotoJob = compressImage(file).then((data) => {
-        pendingForPhoto = data;
-        if (data) $("#add-for-preview").src = data;
-        return data;
-      }).catch((err) => {
-        pendingForPhoto = null;
-        pendingForPhotoJob = null;
-        toast(err.message || "Photo failed");
-        throw err;
-      });
     });
     $("#btn-clear-for-photo").addEventListener("click", () => {
-      pendingForPhoto = null; pendingForPhotoJob = null; $("#add-for-photo").value = ""; $("#add-for-preview-wrap").hidden = true;
+      $("#add-for-photo").value = ""; $("#add-for-preview-wrap").hidden = true;
     });
     $("#edit-photo").addEventListener("change", (e) => {
       const file = e.target.files && e.target.files[0];
       if (!file) return;
       $("#edit-clear-photo").checked = false;
       showLocalPreview(file, $("#edit-photo-preview"), $("#edit-photo-preview-wrap"));
-      pendingEditPhoto = null;
-      pendingEditPhotoJob = compressImage(file).then((data) => {
-        pendingEditPhoto = data;
-        if (data) $("#edit-photo-preview").src = data;
-        return data;
-      }).catch((err) => {
-        pendingEditPhoto = null;
-        pendingEditPhotoJob = null;
-        toast(err.message || "Photo failed");
-        throw err;
-      });
     });
     $("#form-add").addEventListener("submit", onAdd);
     $("#form-add-for").addEventListener("submit", onAddFor);

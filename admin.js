@@ -223,6 +223,8 @@
     }
 
     // Items cleanup
+    const removedItems = new Set(Array.isArray(s.removedItemIds) ? s.removedItemIds : []);
+    s.items = s.items.filter((item) => !removedItems.has(item.id));
     const byId = new Map(s.items.map((i) => [i.id, i]));
     for (const it of s.items) {
       delete it.ownerPhone;
@@ -242,6 +244,7 @@
       }
     }
     for (const it of seed.items) {
+      if (removedItems.has(it.id)) continue;
       if (!byId.has(it.id)) {
         s.items.push({
           ...it, claimedBy: null, claimedById: null, claimedAt: null, sharers: [],

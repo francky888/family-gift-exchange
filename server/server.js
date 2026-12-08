@@ -107,7 +107,14 @@ function mergeStates(existing, incoming) {
   const out = structuredClone(existing);
   const removedMembers = new Set(existing.removedMemberIds || []);
   out.members = mergeMembers(existing.members, incoming.members).filter((member) => !removedMembers.has(member.id));
-  out.items = mergeItems(existing.members ? existing.items : existing.items, incoming.items);
+  const removedItems = new Set(Array.isArray(existing.removedItemIds) ? existing.removedItemIds : []);
+  if (Array.isArray(incoming.removedItemIds)) {
+    for (const id of incoming.removedItemIds) {
+      if (typeof id === "string" && id) removedItems.add(id);
+    }
+  }
+  out.removedItemIds = [...removedItems];
+  out.items = mergeItems(existing.items, incoming.items).filter((item) => !removedItems.has(item.id));
   // Prefer newer admin only if present
   if (incoming.admin && incoming.admin.memberId) out.admin = incoming.admin;
   out.version = Math.max(existing.version || 0, incoming.version || 0, 4);
